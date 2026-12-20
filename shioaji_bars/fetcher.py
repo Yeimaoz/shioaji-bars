@@ -22,13 +22,33 @@ logger = logging.getLogger(__name__)
 # delivery code (e.g. MXFM4 with digit+letter at end), look up nested.
 # Else assume stock code (digits).
 
-_FUT_SHORTCODE_MAP = {
+FUT_SHORTCODE_MAP = {
     "MTX": "MXF",   # 小台
     "TXF": "TXF",   # 大台
     "TMF": "TMF",   # 微台
 }
+_FUT_SHORTCODE_MAP = FUT_SHORTCODE_MAP  # pre-0.2.2 private name
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+
+_MISSING = object()
+
+
+def _lookup(node: Any, name: str, default: Any = None) -> Any:
+    """Child `name` of a contracts node, by attribute then by key.
+
+    Never probe a contracts node with `hasattr` or three-argument `getattr`:
+    from shioaji 1.7 the groups are typed views whose attribute access raises
+    KeyError for an unknown name, which those two do not catch.
+    """
+    try:
+        return getattr(node, name)
+    except (AttributeError, KeyError):
+        pass
+    try:
+        return node[name]
+    except (KeyError, TypeError, AttributeError):
+        return default
 
 
 def _resolve_contract(api: Any, contract: str) -> Any:
@@ -43,21 +63,16 @@ def _resolve_contract(api: Any, contract: str) -> Any:
     # Try Futures lookup first
     fut = getattr(api.Contracts, "Futures", None)
     if fut is not None:
-        if contract in _FUT_SHORTCODE_MAP:
+        if contract in FUT_SHORTCODE_MAP:
             # shortcode -> rolling front-month (MXFR1/TXFR1/TMFR1 — shioaji standard)
-            group_key = _FUT_SHORTCODE_MAP[contract]
-            group = getattr(fut, group_key, None)
+            group_key = FUT_SHORTCODE_MAP[contract]
+            group = _lookup(fut, group_key)
             if group is not None:
                 # H1 fix: Prefer explicit rolling key (R1 = front-month rolling)
                 rolling_key = group_key + "R1"
-                # group may be dict-like or attr-accessor -- try both
-                if isinstance(group, dict) and rolling_key in group:
-                    return group[rolling_key]
-                if hasattr(group, "items") and rolling_key in group:
-                    return group[rolling_key]
-                if hasattr(group, rolling_key):
-                    return getattr(group, rolling_key)
-                # Fallback: iterate values (dict iteration unordered -- last resort)
+                found = _lookup(group, rolling_key, _MISSING)
+                if found is not _MISSING:
+                    return found
                 logger.warning(
                     "[_resolve_contract] R1 key %r not found in %s for shortcode %r "
                     "— R1 key unavailable, cannot safely resolve front-month contract",
@@ -70,14 +85,9 @@ def _resolve_contract(api: Any, contract: str) -> Any:
                     "(e.g. 'MXFM4') instead of a shortcode."
                 )
         # Try explicit delivery code (e.g. MXFM4)
-        prefix = contract[:3]
-        if hasattr(fut, prefix):
-            group = getattr(fut, prefix)
-            if hasattr(group, contract):
-                return getattr(group, contract)
-            # also try dict-key lookup
-            if isinstance(group, dict) and contract in group:
-                return group[contract]
+        found = _lookup(_lookup(fut, contract[:3]), contract, _MISSING)
+        if found is not _MISSING:
+            return found
 
     # Stocks fallback (4-digit code)
     if contract.isdigit() and len(contract) == 4:
@@ -85,15 +95,9 @@ def _resolve_contract(api: Any, contract: str) -> Any:
         if stocks is not None:
             # Try TSE first, then OTC
             for exchange in ("TSE", "OTC"):
-                exg = getattr(stocks, exchange, None)
-                if exg is not None:
-                    # exg can be dict-like or attribute-access
-                    if isinstance(exg, dict) and contract in exg:
-                        return exg[contract]
-                    if hasattr(exg, "items") and contract in exg:
-                        return exg[contract]
-                    if hasattr(exg, contract):
-                        return getattr(exg, contract)
+                found = _lookup(_lookup(stocks, exchange), contract, _MISSING)
+                if found is not _MISSING:
+                    return found
 
     raise ValueError(f"could not resolve contract: {contract!r}")
 

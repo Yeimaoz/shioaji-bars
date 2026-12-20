@@ -52,11 +52,7 @@ def _children(node: Any) -> list[Any]:
     """
     if isinstance(node, dict):
         return list(node.values())
-    if (
-        not _is_leaf(node)
-        and hasattr(node, "items")
-        and callable(getattr(type(node), "items", None))
-    ):
+    if not _is_leaf(node) and callable(getattr(type(node), "items", None)):
         try:
             return [v for _k, v in node.items()]
         except Exception as exc:

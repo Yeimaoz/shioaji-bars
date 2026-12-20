@@ -114,7 +114,11 @@ The `--contract` flag (and `contract=` lib arg) accepts:
 | `TXF` | front-month TXF futures |
 | `TMF` | front-month TMF futures |
 | `MXFM4` | exact MXF April 2024 delivery |
-| `2330` | TSMC stock (4-digit TSE code) |
+| `2330` | TSMC stock (4-digit code; TSE first, then OTC) |
+
+The shortcode table is exported as `shioaji_bars.FUT_SHORTCODE_MAP`.
+Resolution works on both the dict-like contract groups of older shioaji
+releases and the typed views of shioaji 1.7 and later.
 
 ## DataFrame schemas
 
