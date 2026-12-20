@@ -22,7 +22,6 @@
 
 - `FUT_SHORTCODE_MAP` is exported as public API. `_FUT_SHORTCODE_MAP` remains
   as an alias.
-- CI runs the non-live test suite on push and pull request.
 
 ## 0.2.1
 
