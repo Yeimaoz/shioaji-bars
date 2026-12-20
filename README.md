@@ -13,7 +13,7 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.0
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.2
 ```
 
 ## Credentials

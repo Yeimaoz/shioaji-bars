@@ -46,7 +46,7 @@ CLI + Python lib, dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.0"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.2"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
