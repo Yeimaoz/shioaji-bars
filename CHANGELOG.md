@@ -9,6 +9,10 @@
   unknown name. The previous code probed groups with `hasattr`, which only
   swallows `AttributeError`, so resolving a contract could raise `KeyError`
   instead of finding the contract or raising `ValueError`.
+- `list_contracts` no longer returns a single entry on shioaji 1.7 and later.
+  A category typed view answers any attribute name, `code` included, with a
+  lazy sub-view, so it was mistaken for one contract. A leaf is now a node
+  whose `code` is a string.
 
 ### Changed
 

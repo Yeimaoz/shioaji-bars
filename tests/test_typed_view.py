@@ -146,3 +146,31 @@ def test_fut_shortcode_map_is_public():
     assert shioaji_bars.FUT_SHORTCODE_MAP == {"MTX": "MXF", "TXF": "TXF", "TMF": "TMF"}
     assert "FUT_SHORTCODE_MAP" in shioaji_bars.__all__
     assert fetcher._FUT_SHORTCODE_MAP is shioaji_bars.FUT_SHORTCODE_MAP
+
+
+class _LazyCategory:
+    """Category typed view as seen on a real shioaji 1.8 session: iterable,
+    and any attribute name resolves to a lazy sub-view without raising."""
+
+    def __init__(self, groups):
+        self._groups = groups
+
+    def __iter__(self):
+        return iter(self._groups)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return object()
+
+
+def test_list_contracts_does_not_take_a_lazy_category_for_one_contract():
+    from types import SimpleNamespace
+
+    from shioaji_bars import list_contracts
+
+    leaf = lambda code: SimpleNamespace(code=code, symbol=code, delivery_date="2026/01/21")  # noqa: E731
+    groups = [[leaf("MXFA7"), leaf("MXFR1")], [leaf("TXFA7")]]
+    api = SimpleNamespace(Contracts=SimpleNamespace(Futures=_LazyCategory(groups)))
+
+    assert [c["code"] for c in list_contracts(api, "futures")] == ["MXFA7", "MXFR1", "TXFA7"]
