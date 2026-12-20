@@ -16,12 +16,36 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.0
 ```
 
-Or for a fresh project, create a `.env`:
+## Credentials
+
+`login()` takes each credential from the first source that has it:
+
+1. explicit arguments: `login(api_key=..., secret=...)`
+2. environment variables: `SHIOAJI_API_KEY` and `SHIOAJI_SECRET` (or
+   `SHIOAJI_SECRET_KEY`)
+3. the file `~/.shioaji/.env`, using the same variable names
+
+Create the file with owner-only permissions (directory mode 700, file mode 600):
+
+```bash
+mkdir -p ~/.shioaji && chmod 700 ~/.shioaji
+touch ~/.shioaji/.env && chmod 600 ~/.shioaji/.env
+```
 
 ```
 SHIOAJI_API_KEY=your_key_here
 SHIOAJI_SECRET=your_secret_here
 ```
+
+Environment variables override the file. The file is read when `login()` is
+called, not when the package is imported, and only when the arguments and the
+environment leave a credential missing.
+
+> **Behaviour change in 0.2.2:** a project-local `.env` is no longer read.
+> Earlier versions called `load_dotenv()` when the package was imported, which
+> could pick up a `.env` from the current directory or a parent of the
+> installed package. Move those credentials to `~/.shioaji/.env` or export
+> them as environment variables.
 
 ## Quickstart
 
@@ -50,7 +74,7 @@ python -m shioaji_bars snapshots --contracts MTX,TXF,TMF
 ```python
 from shioaji_bars import login, logout, list_contracts, fetch_kbars, fetch_ticks, fetch_snapshots
 
-api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env / .env
+api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env or ~/.shioaji/.env
 try:
     contracts = list_contracts(api, kind="futures")
     df = fetch_kbars(api, contract="MTX", interval="1m",
@@ -92,13 +116,6 @@ the result is empty (e.g. because shioaji 1.5+ iteration fails). This is a
 known limitation; shell scripts that require a non-zero exit on empty results
 must check the output explicitly (e.g. count lines). Changing the exit code
 would be a breaking change for scripts that currently rely on exit 0.
-
-**load_dotenv at import**: importing `shioaji_bars` (or any submodule) calls
-`load_dotenv()` at module level via `session.py`. This is intentional for the
-CLI use-case — it allows credentials in a `.env` file without extra config.
-If you embed this library in a larger application that manages its own env,
-suppress the side effect by setting `DOTENV_PATH` to a non-existent path or
-calling `dotenv.override_env({})` before importing.
 
 **indexs kind spelling**: `Kind = Literal[..., 'indexs']` mirrors the
 shioaji SDK's own `api.Contracts.Indexs` attribute name (which itself is a
@@ -168,7 +185,7 @@ Sibling lib `binance-bars` uses int-ms timestamps (`open_time`) and lacks an `am
 
 | Condition | Exception |
 |---|---|
-| Missing `SHIOAJI_API_KEY` / `SHIOAJI_SECRET` env (or args) | `ShioajiAuthError` (raised by `login()` immediately) |
+| `SHIOAJI_API_KEY` / `SHIOAJI_SECRET` missing from args, env and `~/.shioaji/.env` | `ShioajiAuthError` (raised by `login()` immediately) |
 | API quota exceeded mid-fetch | shioaji's native error propagates to caller (no auto-retry) |
 
 ## Token capability test
