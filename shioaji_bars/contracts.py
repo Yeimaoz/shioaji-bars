@@ -33,12 +33,18 @@ _KIND_TO_ATTR = {
 
 
 def _is_leaf(node: Any) -> bool:
-    """Contract leaf has a non-method `code` attribute (Pydantic model field)."""
+    """A contract leaf has a string `code`.
+
+    Checking for a string matters on shioaji 1.7+: a category typed view
+    answers any attribute name, `code` included, with a lazy sub-view instead
+    of raising, so "has a non-callable `code`" would take the whole category
+    for a single contract.
+    """
     try:
         code = node.code
     except Exception:
         return False
-    return code is not None and not callable(code)
+    return isinstance(code, str)
 
 
 def _children(node: Any) -> list[Any]:
@@ -52,11 +58,7 @@ def _children(node: Any) -> list[Any]:
     """
     if isinstance(node, dict):
         return list(node.values())
-    if (
-        not _is_leaf(node)
-        and hasattr(node, "items")
-        and callable(getattr(type(node), "items", None))
-    ):
+    if not _is_leaf(node) and callable(getattr(type(node), "items", None)):
         try:
             return [v for _k, v in node.items()]
         except Exception as exc:

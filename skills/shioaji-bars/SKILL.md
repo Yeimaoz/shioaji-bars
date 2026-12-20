@@ -46,7 +46,7 @@ CLI + Python lib, dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.0"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.2"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
@@ -67,27 +67,43 @@ official SinoPac / shioaji developer portal. Apply via the official channel:
 <https://sinotrade.github.io/> (shioaji official docs). This skill deliberately
 does **not** walk through the application flow and never shows a real key.
 
-Two ways to provide credentials (first non-empty wins):
+`login()` takes each credential from the first source that has it:
 
-1. **Environment variables:**
+1. **Explicit arguments:** `login(api_key=..., secret=...)`
+2. **Environment variables:**
    - `SHIOAJI_API_KEY`
    - `SHIOAJI_SECRET` (or `SHIOAJI_SECRET_KEY` — both names are accepted; the
      latter matches the shioaji docs convention)
-2. **A `.env` file** — `shioaji_bars` calls `load_dotenv()` at import time, so a
-   `.env` is picked up automatically. Keep it **outside** any tracked tree and
-   `.gitignore` it. Example placement: `~/.config/shioaji/.env` (or any path
-   outside your project).
+3. **The credentials file `~/.shioaji/.env`** — same variable names. It is read
+   when `login()` is called (not at import time), and only when the arguments
+   and the environment leave a credential missing.
+
+Credentials live in `~/.shioaji/.env`. Keep the directory at mode 700 and the
+file at mode 600:
+
+```bash
+mkdir -p ~/.shioaji && chmod 700 ~/.shioaji
+touch ~/.shioaji/.env && chmod 600 ~/.shioaji/.env
+```
 
 ```
-# .env  (never commit this)
+# ~/.shioaji/.env
 SHIOAJI_API_KEY=<YOUR_API_KEY>
 SHIOAJI_SECRET=<YOUR_SECRET>
 ```
+
+Environment variables override the file.
+
+> **Behaviour change in 0.2.2:** a project-local `.env` is no longer read.
+> Earlier versions called `load_dotenv()` at import time. Put the credentials
+> in `~/.shioaji/.env` or export them as environment variables.
 
 **Hard rules:**
 
 - API key / secret never go into git, issues, PRs, or logs. Always use
   placeholders (`<YOUR_API_KEY>` / `<YOUR_SECRET>`) in examples.
+- Do not keep credentials in a `.env` inside a project tree; this package does
+  not read one.
 - Missing credentials → `ShioajiAuthError` (fail-loud, not a silent skip).
 
 ## D. ⚠️ Do NOT re-fetch during Taiwan trading hours (the #1 footgun)
@@ -123,7 +139,7 @@ from shioaji_bars import (
     read_last_ts, write_parquet,
 )
 
-api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env / .env
+api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env or ~/.shioaji/.env
 try:
     # List contracts (note the shioaji >=1.5 caveat below)
     contracts = list_contracts(api, kind="futures")
@@ -314,7 +330,7 @@ independent.
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `ShioajiAuthError` on `login()` | `SHIOAJI_API_KEY` / `SHIOAJI_SECRET` missing — set env or `.env`. |
+| `ShioajiAuthError` on `login()` | `SHIOAJI_API_KEY` / `SHIOAJI_SECRET` missing — set env vars or `~/.shioaji/.env` (a project-local `.env` is not read). |
 | `ValueError: could not resolve contract: ...` | Bad contract string. Use `MTX`/`TXF`/`TMF`, a `MXFM4`-style code, or a 4-digit stock code. |
 | `ValueError: Cannot resolve front-month ...` | The R1 rolling key wasn't in the SDK group — update shioaji, or pass an explicit delivery code (`MXFM4`). |
 | `list_contracts(...)` returns `[]` | shioaji ≥1.5 enumeration limitation — use `api.Contracts.<Kind>.<Group>.get(code)` for known codes. |
