@@ -213,3 +213,17 @@ def test_fetch_snapshots_keeps_a_missing_ts_as_none():
 
     out = fetch_snapshots(api, contracts=["MTX"])
     assert out[0]["ts"] is None
+
+
+def test_fetch_kbars_with_no_bars_keeps_the_ts_dtype():
+    """A range with no bars must still give a nanosecond UTC ts column."""
+    api = MagicMock()
+    raw = MagicMock()
+    raw.ts = raw.Open = raw.High = raw.Low = raw.Close = raw.Volume = raw.Amount = []
+    api.kbars.return_value = raw
+    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
+
+    df = fetch_kbars(api, contract="MTX", start="2024-01-01", end="2024-01-01")
+
+    assert len(df) == 0
+    assert str(df["ts"].dtype) == "datetime64[ns, UTC]"
