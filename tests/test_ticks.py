@@ -81,6 +81,8 @@ def test_fetch_ticks_schema_and_dtypes():
     # ts tz-aware UTC
     assert df["ts"].dt.tz is not None
     assert str(df["ts"].dt.tz) in ("UTC", "utc")
+    # vendor ts is Taiwan wall clock as epoch ns -> real UTC is 8 hours earlier
+    assert df["ts"].iloc[0] == pd.Timestamp(1704067200_000_000_000, tz="UTC") - pd.Timedelta(hours=8)
     # price (renamed from close) + bid/ask prices are float
     assert df["price"].dtype == "float64"
     assert df["bid_price"].dtype == "float64"

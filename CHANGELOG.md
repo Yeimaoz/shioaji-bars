@@ -1,6 +1,29 @@
 # Changelog
 
-## 0.2.2 (unreleased)
+## 0.3.0
+
+### Changed
+
+- **Breaking:** `ts` is now the real UTC instant in `fetch_kbars`,
+  `fetch_ticks` and `fetch_snapshots`. shioaji serves Taiwan wall-clock time
+  written as an epoch. Earlier versions attached a UTC label to that value
+  without converting it, so `ts` was eight hours later than the real instant.
+  Files written by 0.2.x must be converted once before 0.3.0 output is
+  appended to them; see "Upgrading from 0.2.x" in `docs/data-contract.md`.
+  No other value changes.
+
+### Fixed
+
+- The documentation said the `fetch_kbars` `ts` was the bar start. It is the
+  end of the minute, which is how shioaji labels a bar. The behaviour is
+  unchanged; only the documentation was wrong.
+
+### Added
+
+- `docs/data-contract.md`: what shioaji returns, what the package changes,
+  and the output contract of each function.
+
+## 0.2.2
 
 ### Fixed
 
