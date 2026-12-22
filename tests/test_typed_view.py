@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import shioaji_bars
-from shioaji_bars import fetch_snapshots, fetcher, list_contracts
+from shioaji_bars import fetch_snapshots, list_contracts
 
 
 class _TypedView:
@@ -145,7 +145,6 @@ def test_list_contracts_walks_typed_views_and_leaves():
 def test_fut_shortcode_map_is_public():
     assert shioaji_bars.FUT_SHORTCODE_MAP == {"MTX": "MXF", "TXF": "TXF", "TMF": "TMF"}
     assert "FUT_SHORTCODE_MAP" in shioaji_bars.__all__
-    assert fetcher._FUT_SHORTCODE_MAP is shioaji_bars.FUT_SHORTCODE_MAP
 
 
 class _LazyCategory:

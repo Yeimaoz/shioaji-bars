@@ -9,7 +9,8 @@ is the vendor's value, untouched.
 | | Vendor (shioaji) | This package |
 |---|---|---|
 | Prices, volumes, amounts | as served | **unchanged** |
-| Rows | as served | **unchanged**: no aggregation, resampling, filling, filtering or dedup in the `fetch_*` functions |
+| Rows | as served | **unchanged**: no aggregation, resampling, filling or dedup in the `fetch_*` functions. `fetch_kbars` returns the rows of the UTC days asked for |
+| Bar range | Taiwan calendar dates | **UTC calendar days** |
 | Timestamps | Taiwan wall clock written as an epoch, no timezone | **converted to the real UTC instant** |
 | Bar label | the minute the bar **closes** in | **the minute the bar opens in** (`open_time`) |
 | Column names | `Open` / `High` / `Low` / `Close` / `Volume` / `Amount`; tick price is `close` | lower-cased; tick `close` renamed to `price`; bar `ts` renamed to `open_time` |
@@ -34,7 +35,7 @@ with two index futures, a stock future, a stock, an ETF and an index option.
   that date's day session and its evening hours up to `23:59`.
 - **`api.ticks(date)` selects a trading day.** For futures it starts with the
   previous session's `15:00` evening open and ends at the day-session close.
-- Bars are always one minute, whatever interval is asked for.
+- Bars are always one minute. No other timeframe is served.
 - Tick timestamps carry milliseconds for futures and microseconds for stocks.
 
 ### How bars map to ticks
@@ -82,26 +83,34 @@ The option sample is too thin to prove more than "no counter-example".
 3. **Column names** are lower-cased, and the tick field `close` is renamed
    `price` because it is a trade print, not a bar close.
 4. **Dtypes** are fixed as listed below.
+5. **Bar range.** `fetch_kbars(start, end)` takes UTC calendar days, both
+   inclusive, and returns exactly the bars with
+   `start 00:00 UTC <= open_time < (end + 1 day) 00:00 UTC`. The vendor
+   selects by Taiwan date, so the package requests `start` through
+   `end + 1 day` and trims. A UTC day never splits a Taiwan session: it holds
+   that date's day session and the night session that opens the same
+   afternoon (07:00–21:00 UTC).
 
 What it does **not** change:
 
-- No rows are added, dropped or merged by the `fetch_*` functions. Ticks that
-  share a timestamp are all kept.
-- The date arguments keep the vendor's meaning (calendar date for bars,
-  trading day for ticks).
+- No rows are added or merged by the `fetch_*` functions, and none are
+  dropped inside the requested range. Ticks that share a timestamp are all
+  kept.
+- No timeframe other than one minute is built.
+- `fetch_ticks(date)` keeps the vendor's meaning: one trading day.
 - Which trades a bar holds. In particular the session-close exception above
   is carried over as is; see the note under `fetch_kbars`.
 
 `write_parquet` is a separate step and does change rows: `Mode.APPEND` merges
-with the existing file, keeps the last row per time key and sorts by it. The
-key is `open_time` for bar files and `ts` otherwise. It raises `ValueError`
-if the existing file's columns differ from the incoming frame. Use
-`Mode.OVERWRITE` for per-day tick files, where equal timestamps are
-legitimate.
+with the existing file, keeps the last row per `open_time` and sorts by it.
+It accepts bar frames only, and raises `ValueError` if the frame has no
+`open_time` or the existing file's columns differ from the incoming frame.
+Ticks share timestamps and have no key to merge on: write per-day tick files
+with `Mode.OVERWRITE`.
 
 ## Output contract
 
-### `fetch_kbars(api, contract, interval="1m", start, end)` → `DataFrame`
+### `fetch_kbars(api, contract, *, start, end)` → `DataFrame`
 
 | Column | dtype | Meaning | Source |
 |---|---|---|---|
@@ -184,35 +193,3 @@ opened.dt.tz_convert("Asia/Taipei")
 # Ticks: Taiwan wall-clock time
 ticks["ts"].dt.tz_convert("Asia/Taipei")
 ```
-
-## Upgrading
-
-Bar files only. Tick files and snapshots are unaffected by 0.4.0.
-
-| Written by | Bar time column | Meaning |
-|---|---|---|
-| 0.2.x and earlier | `ts`, `datetime64[ns, UTC]` | bar **end**, and eight hours **late** (Taiwan wall clock labelled UTC) |
-| 0.3.0 | `ts`, `datetime64[ns, UTC]` | bar **end**, real UTC |
-| 0.4.0 | `open_time`, int64 ms | bar **start**, real UTC |
-
-`Mode.APPEND` refuses to append 0.4.0 bars to an older bar file, because the
-columns differ. Convert the old file once, then keep appending:
-
-```python
-import pandas as pd
-
-df = pd.read_parquet(path)
-shift = pd.Timedelta(minutes=1)            # file written by 0.3.0
-# shift = pd.Timedelta(hours=8, minutes=1) # file written by 0.2.x or earlier
-start = df.pop("ts") - shift
-df.insert(0, "open_time", start.dt.as_unit("ms").astype("int64"))
-df.to_parquet(path, index=False)
-```
-
-0.2.x and 0.3.0 files look the same, so the check cannot tell them apart.
-Know which version wrote a file before converting it: the first day-session
-futures bar is `08:46` in a 0.2.x file and `00:46` in a 0.3.0 file.
-
-Code that compensated for the old behaviour (for example by building a
-Taiwan wall-clock value and stamping it UTC, or by subtracting a minute to
-get the bar start) must drop that workaround.

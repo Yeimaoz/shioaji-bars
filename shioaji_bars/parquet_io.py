@@ -1,6 +1,7 @@
-"""Parquet read/write -- same modes as binance-bars.
+"""Parquet read/write.
 
-The APPEND dedup key is `open_time` for bar files and `ts` for everything else.
+APPEND is for bar files only: it merges on `open_time`. Ticks and snapshots
+have no unique key, so they are written whole with OVERWRITE.
 """
 
 from __future__ import annotations
@@ -18,14 +19,6 @@ class Mode(str, enum.Enum):
     APPEND = "append"
     OVERWRITE = "overwrite"
     SKIP = "skip"
-
-
-def _time_col(columns: list[str]) -> str:
-    """Bars carry `open_time`; ticks carry `ts`. Anything else cannot be appended."""
-    for col in ("open_time", "ts"):
-        if col in columns:
-            return col
-    raise ValueError(f"no open_time or ts column to append by: {columns}")
 
 
 def write_parquet(df: pd.DataFrame, path: Path, *, mode: Mode = Mode.APPEND) -> None:
@@ -48,20 +41,22 @@ def write_parquet(df: pd.DataFrame, path: Path, *, mode: Mode = Mode.APPEND) -> 
         logger.info("[parquet_io] skip -- %s already exists", path)
         return
 
-    if mode == Mode.APPEND and path.exists():
-        existing = pd.read_parquet(path)
-        # A file written by an older version has a different time column with a
-        # different meaning. Merging the two would corrupt it silently.
-        if list(existing.columns) != list(df.columns):
+    if mode == Mode.APPEND:
+        if "open_time" not in df.columns:
             raise ValueError(
-                f"cannot append to {path}: its columns {list(existing.columns)} "
-                f"differ from the incoming {list(df.columns)}. A file written by "
-                "an older version must be converted first; see docs/data-contract.md"
+                "Mode.APPEND merges on open_time and is for bar frames only; "
+                f"got columns {list(df.columns)}. Write other frames with Mode.OVERWRITE"
             )
-        key = _time_col(list(df.columns))
-        df = pd.concat([existing, df], ignore_index=True)
-        df = df.drop_duplicates(subset=[key], keep="last")
-        df = df.sort_values(key).reset_index(drop=True)
+        if path.exists():
+            existing = pd.read_parquet(path)
+            if list(existing.columns) != list(df.columns):
+                raise ValueError(
+                    f"cannot append to {path}: its columns {list(existing.columns)} "
+                    f"differ from the incoming {list(df.columns)}"
+                )
+            df = pd.concat([existing, df], ignore_index=True)
+            df = df.drop_duplicates(subset=["open_time"], keep="last")
+            df = df.sort_values("open_time").reset_index(drop=True)
 
     # Atomic write: stage to a sibling .tmp file, then rename. If the
     # process is killed mid-write (OOM / SIGKILL / power loss / WSL
@@ -71,16 +66,6 @@ def write_parquet(df: pd.DataFrame, path: Path, *, mode: Mode = Mode.APPEND) -> 
     df.to_parquet(tmp, index=False)
     tmp.replace(path)
     logger.info("[parquet_io] wrote %s (%d rows, mode=%s)", path, len(df), mode.value)
-
-
-def read_last_ts(path: Path) -> pd.Timestamp | None:
-    path = Path(path)
-    if not path.exists():
-        return None
-    df = pd.read_parquet(path, columns=["ts"])
-    if df.empty:
-        return None
-    return df["ts"].max()
 
 
 def read_last_open_time(path: Path) -> int | None:

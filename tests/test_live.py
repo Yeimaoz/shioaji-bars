@@ -64,7 +64,7 @@ def test_fetch_kbar_mtx_recent(api):
     # last full trading day
     end = datetime.now()
     start = end - timedelta(days=7)
-    df = fetch_kbars(api, contract="MTX", interval="1m",
+    df = fetch_kbars(api, contract="MTX",
                      start=start.strftime("%Y-%m-%d"),
                      end=end.strftime("%Y-%m-%d"))
     assert len(df) > 0
@@ -76,7 +76,7 @@ def test_fetch_kbar_2330_recent(api):
     """Individual stock (TSMC). Some tokens lack stock-data scope -> expected FAIL for those."""
     end = datetime.now()
     start = end - timedelta(days=7)
-    df = fetch_kbars(api, contract="2330", interval="1m",
+    df = fetch_kbars(api, contract="2330",
                      start=start.strftime("%Y-%m-%d"),
                      end=end.strftime("%Y-%m-%d"))
     assert len(df) > 0

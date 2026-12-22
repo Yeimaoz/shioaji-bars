@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.1
+
+### Changed
+
+- **Breaking:** `fetch_kbars(start, end)` takes UTC calendar days, both
+  inclusive, and returns exactly the bars with
+  `start 00:00 UTC <= open_time < (end + 1 day) 00:00 UTC`. They were Taiwan
+  calendar dates. Only a `YYYY-MM-DD` str or a `datetime.date` is accepted;
+  a `datetime` raises `TypeError`, and `start` after `end` raises
+  `ValueError`. Both are required keyword arguments.
+- **Breaking:** `write_parquet` in `Mode.APPEND` accepts bar frames only and
+  raises `ValueError` for a frame without `open_time`. Appending by `ts`
+  dropped trades that share a timestamp.
+
+### Removed
+
+- **Breaking:** the `interval` argument of `fetch_kbars` and the CLI
+  `--interval` option. shioaji serves one-minute bars only and the argument
+  never had an effect. The package builds no other timeframe.
+- **Breaking:** `read_last_ts`. Use `read_last_open_time` for bar files.
+- The private alias `fetcher._FUT_SHORTCODE_MAP`. Use `FUT_SHORTCODE_MAP`.
+- The `append` choice of `fetch-ticks --mode`.
+
+### Migrating bar files written before 0.4.0
+
+`Mode.APPEND` refuses a file whose columns differ. Convert it once:
+
+```python
+df = pd.read_parquet(path)
+shift = pd.Timedelta(minutes=1)            # file written by 0.3.0
+# shift = pd.Timedelta(hours=8, minutes=1) # file written by 0.2.x or earlier
+start = df.pop("ts") - shift
+df.insert(0, "open_time", start.dt.as_unit("ms").astype("int64"))
+df.to_parquet(path, index=False)
+```
+
 ## 0.4.0
 
 ### Changed

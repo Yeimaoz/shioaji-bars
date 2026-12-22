@@ -31,8 +31,7 @@ def _cmd_list_contracts(args: argparse.Namespace) -> int:
 def _cmd_fetch(args: argparse.Namespace) -> int:
     api = login()
     try:
-        df = fetch_kbars(api, contract=args.contract, interval=args.interval,
-                         start=args.start, end=args.end)
+        df = fetch_kbars(api, contract=args.contract, start=args.start, end=args.end)
         if df.empty:
             logger.warning(
                 "[fetch] fetch_kbars returned 0 rows for contract=%s %s..%s; skipping write",
@@ -56,10 +55,10 @@ def _cmd_fetch_ticks(args: argparse.Namespace) -> int:
                 "outside trading hours)",
                 args.contract, args.date,
             )
-        # Per-day file uses OVERWRITE: a full day is fetched at once, so the
-        # whole file is replaced. This sidesteps write_parquet's by-ts dedup,
-        # which would wrongly drop legitimate same-ts trades. (empty df is a
-        # no-op inside write_parquet, preserving any existing file.)
+        # A full day is fetched at once, so the whole per-day file is replaced.
+        # Ticks have no unique key (trades share timestamps), so there is no
+        # append. (empty df is a no-op inside write_parquet, preserving any
+        # existing file.)
         write_parquet(df, Path(args.output), mode=Mode(args.mode))
     finally:
         logout(api)
@@ -88,16 +87,11 @@ def main(argv: list[str] | None = None) -> int:
     p_ls.add_argument("--kind", choices=["futures", "options", "stocks", "indexs"],
                        default="futures")
 
-    p_fetch = sub.add_parser("fetch", help="Fetch kbars -> parquet")
+    p_fetch = sub.add_parser("fetch", help="Fetch one-minute kbars -> parquet")
     p_fetch.add_argument("--contract", required=True,
                           help="MTX/TXF/TMF shortcode, MXFM4-style code, or 4-digit stock code")
-    p_fetch.add_argument(
-        "--interval", default="1m",
-        help="(NOTE: shioaji always returns 1-min kbars; this flag is informational. "
-             "Resample downstream if needed.)",
-    )
-    p_fetch.add_argument("--start", required=True, help="YYYY-MM-DD")
-    p_fetch.add_argument("--end", required=True, help="YYYY-MM-DD")
+    p_fetch.add_argument("--start", required=True, help="first UTC day, YYYY-MM-DD")
+    p_fetch.add_argument("--end", required=True, help="last UTC day (inclusive), YYYY-MM-DD")
     p_fetch.add_argument("--output", required=True)
     p_fetch.add_argument("--mode", choices=["append", "overwrite", "skip"],
                           default="append")
@@ -108,9 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     p_ticks.add_argument("--date", required=True, help="single trading day, YYYY-MM-DD")
     p_ticks.add_argument("--output", required=True,
                           help="parquet path; per-day convention is <SYM>/<date>.parquet")
-    p_ticks.add_argument("--mode", choices=["append", "overwrite", "skip"],
+    p_ticks.add_argument("--mode", choices=["overwrite", "skip"],
                           default="overwrite",
-                          help="default overwrite (per-day file; avoids by-ts dedup)")
+                          help="default overwrite (a per-day file is replaced whole)")
 
     p_snap = sub.add_parser("snapshots", help="Current snapshot quotes")
     p_snap.add_argument("--contracts", required=True,

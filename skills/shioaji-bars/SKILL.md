@@ -34,8 +34,8 @@ CLI + Python lib, dual API.
   every call needs a valid API key + secret. There is no public/anonymous mode.
   If you only need crypto data, use a public crypto bars fetcher instead; this
   package will not help you.
-- You need 5m / 15m / daily bars. `fetch_kbars` always returns **1-min** bars
-  (the `interval` arg is informational only) — resample downstream.
+- You need 5m / 15m / daily bars. `fetch_kbars` returns **1-min** bars only and
+  the package builds no other timeframe: build them downstream.
 - You need order placement or live streaming subscriptions. Use the shioaji SDK
   (or `rshioaji`) directly for those.
 
@@ -46,7 +46,7 @@ CLI + Python lib, dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.0"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.1"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
@@ -94,9 +94,7 @@ SHIOAJI_SECRET=<YOUR_SECRET>
 
 Environment variables override the file.
 
-> **Behaviour change in 0.2.2:** a project-local `.env` is no longer read.
-> Earlier versions called `load_dotenv()` at import time. Put the credentials
-> in `~/.shioaji/.env` or export them as environment variables.
+> A project-local `.env` is not read.
 
 **Hard rules:**
 
@@ -144,9 +142,8 @@ try:
     # List contracts (note the shioaji >=1.5 caveat below)
     contracts = list_contracts(api, kind="futures")
 
-    # Historical 1-min bars
-    df = fetch_kbars(api, contract="MTX", interval="1m",
-                     start="2024-12-01", end="2024-12-31")
+    # Historical 1-min bars; start / end are UTC days, both inclusive
+    df = fetch_kbars(api, contract="MTX", start="2024-12-01", end="2024-12-31")
 
     # Snapshots — returns list[dict], NOT a DataFrame
     snaps = fetch_snapshots(api, contracts=["MTX", "TXF"])
@@ -158,7 +155,7 @@ CLI equivalents:
 
 ```bash
 python -m shioaji_bars list-contracts --kind futures
-python -m shioaji_bars fetch --contract MTX --interval 1m \
+python -m shioaji_bars fetch --contract MTX \
     --start 2024-12-01 --end 2024-12-31 --output ./MTX_1min.parquet --mode append
 python -m shioaji_bars snapshots --contracts MTX,TXF,TMF
 ```
@@ -182,7 +179,8 @@ contract = api.Contracts.Futures.MXF.get("MXFR1")
 
 **Incremental append** for bars: read the last stored `open_time`, fetch from
 that day, and append (`Mode.APPEND` dedups by `open_time` and writes
-atomically; it raises if the file's columns differ from the incoming frame):
+atomically; it takes bar frames only and raises if the file's columns differ
+from the incoming frame):
 
 ```python
 last = read_last_open_time(path)     # int UTC ms; None if file doesn't exist yet
@@ -195,10 +193,13 @@ write_parquet(df, path, mode=Mode.APPEND)
 (R1) automatically; `MXFM4`-style codes target an explicit delivery month;
 4-digit codes (e.g. `2330`) are TSE stocks.
 
-**Timezone rule for `end`:** when fetching "up to today", build the end date
-from `datetime.now(ZoneInfo("Asia/Taipei"))`, not `date.today()` — otherwise an
-off-UTC+8 machine can request a day that has not happened yet in Taipei. For
-intraday manual runs, drop the still-forming bar yourself.
+**`start` / `end` are UTC calendar days**, both inclusive (`YYYY-MM-DD` str or
+`datetime.date`; a `datetime` is rejected). The frame holds exactly the bars
+with `start 00:00 UTC <= open_time < (end + 1 day) 00:00 UTC`. One UTC day =
+that date's day session plus the night session that opens the same afternoon
+(07:00–21:00 UTC). When fetching "up to today", build the end date from
+`datetime.now(timezone.utc).date()`, not `date.today()`. For intraday manual
+runs, drop the still-forming bar yourself.
 
 ## E2. Fetch raw ticks (`fetch_ticks`)
 
@@ -234,9 +235,9 @@ first error rather than retrying into the quota wall.
 fetches hit the producer rate limit.
 
 **Why `OVERWRITE` and one file per day:** a whole day is fetched at once, so the
-day-file is replaced wholesale. This deliberately sidesteps the by-`ts` dedup
-that `Mode.APPEND` applies — multiple trades legitimately share the same
-timestamp, and `APPEND`'s dedup would wrongly drop them.
+day-file is replaced wholesale. Multiple trades legitimately share the same
+timestamp, so ticks have no key to merge on; `Mode.APPEND` takes bar frames
+only and raises on anything else.
 
 **`tick_type` ≠ binance `is_buyer_maker`:** `tick_type` is a **broker-side**
 direction code — `1` = 外盤 (buy-side / hit-the-ask), `2` = 內盤 (sell-side /
@@ -258,13 +259,10 @@ disk).
 Every time is the **real UTC instant**. shioaji itself serves Taiwan
 wall-clock time written as an epoch; the package converts it. Bars also move
 from the vendor's closing-minute label to `open_time`, the start of the
-minute (from 0.4.0; 0.3.0 had `ts` = bar end, 0.2.x was also eight hours
-late). Prices, volumes and rows are the vendor's, untouched. Full contract:
+minute. Prices, volumes and rows are the vendor's, untouched. Full contract:
 `docs/data-contract.md`. For Taiwan time use
 `pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.tz_convert("Asia/Taipei")`
-for bars and `df["ts"].dt.tz_convert("Asia/Taipei")` for ticks. A bar file
-written by an older version must be converted before appending;
-`Mode.APPEND` raises rather than mix them.
+for bars and `df["ts"].dt.tz_convert("Asia/Taipei")` for ticks.
 
 ### `fetch_kbars` → DataFrame
 
@@ -309,12 +307,12 @@ package's function ↔ the sibling's function:
 | Concept | shioaji-bars (this package) | binance-bars (sibling) |
 |---|---|---|
 | Authentication | `login()` / `logout()` | —（public REST, no API key） |
-| OHLCV bars | `fetch_kbars(api, contract, interval, start, end)` | `fetch_klines(market, symbol, interval, start, end)` |
+| OHLCV bars | `fetch_kbars(api, contract, *, start, end)` (1-min only, UTC days) | `fetch_klines(market, symbol, interval, start, end)` |
 | Tick-by-tick trades | `fetch_ticks(api, contract, date)` → DataFrame 8-col (raw · single contract, single day · caller writes the file; CLI `fetch-ticks`) | `fetch_aggtrades(symbols, date_from, date_to, output_dir)` → stats (aggregated · many symbols × many days · writes files itself; CLI `fetch-aggtrades`) |
 | Live snapshot | `fetch_snapshots(api, contracts)` | —（offers funding / OI / basis derived data instead） |
 | Derived data | — | `fetch_funding_rate` / `fetch_open_interest` / `fetch_basis` |
 | Instrument listing | `list_contracts` | `list_symbols` |
-| Write / cursor | `write_parquet` / `read_last_open_time` (bars), `read_last_ts` (ticks) | `write_parquet` / `read_last_open_time` |
+| Write / cursor | `write_parquet` / `read_last_open_time` (bars; tick files are per-day, no cursor) | `write_parquet` / `read_last_open_time` |
 | Bar time col | `open_time`（int64 unix-ms, bar start） | `open_time`（int64 unix-ms, bar start） |
 | Tick timestamp col | `ts`（datetime64[ns, UTC]） | `timestamp_ms`（int64 unix-ms） |
 | Tick direction col | `tick_type`（外盤/內盤, **≠** `is_buyer_maker`） | `is_buyer_maker`（taker side） |
