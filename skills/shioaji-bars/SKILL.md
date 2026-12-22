@@ -46,7 +46,7 @@ CLI + Python lib, dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.3.0"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.0"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
@@ -136,7 +136,7 @@ Log in once, do all the work, log out once (in a `finally`):
 ```python
 from shioaji_bars import (
     login, logout, list_contracts, fetch_kbars, fetch_snapshots, Mode,
-    read_last_ts, write_parquet,
+    read_last_open_time, write_parquet,
 )
 
 api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env or ~/.shioaji/.env
@@ -180,13 +180,14 @@ For a known code, look it up directly instead:
 contract = api.Contracts.Futures.MXF.get("MXFR1")
 ```
 
-**Incremental append** for bars: read the last stored timestamp, fetch from the
-next day, and append (`Mode.APPEND` dedups by `ts` and writes atomically):
+**Incremental append** for bars: read the last stored `open_time`, fetch from
+that day, and append (`Mode.APPEND` dedups by `open_time` and writes
+atomically; it raises if the file's columns differ from the incoming frame):
 
 ```python
-last = read_last_ts(path)            # None if file doesn't exist yet
+last = read_last_open_time(path)     # int UTC ms; None if file doesn't exist yet
 df = fetch_kbars(api, "MTX", start=..., end=...)
-df = df[df["ts"] > last] if last is not None else df
+df = df[df["open_time"] > last] if last is not None else df
 write_parquet(df, path, mode=Mode.APPEND)
 ```
 
@@ -254,18 +255,22 @@ disk).
 
 ## F. Output schemas
 
-Every `ts` is the **real UTC instant**. shioaji itself serves Taiwan
-wall-clock time written as an epoch; the package converts it (from 0.3.0;
-earlier versions did not, and were eight hours late). Prices, volumes and
-rows are the vendor's, untouched. Full contract: `docs/data-contract.md`.
-For Taiwan time use `df["ts"].dt.tz_convert("Asia/Taipei")`. Never append
-0.3.0 output to a file written by 0.2.x.
+Every time is the **real UTC instant**. shioaji itself serves Taiwan
+wall-clock time written as an epoch; the package converts it. Bars also move
+from the vendor's closing-minute label to `open_time`, the start of the
+minute (from 0.4.0; 0.3.0 had `ts` = bar end, 0.2.x was also eight hours
+late). Prices, volumes and rows are the vendor's, untouched. Full contract:
+`docs/data-contract.md`. For Taiwan time use
+`pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.tz_convert("Asia/Taipei")`
+for bars and `df["ts"].dt.tz_convert("Asia/Taipei")` for ticks. A bar file
+written by an older version must be converted before appending;
+`Mode.APPEND` raises rather than mix them.
 
 ### `fetch_kbars` → DataFrame
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime64[ns, UTC] | **end** of the one-minute bar (vendor's label; first futures day bar is 00:46 UTC = 08:46 Taipei), real UTC; `Mode.APPEND` dedup key |
+| `open_time` | int64 | **start** of the one-minute bar, real UTC, ms since the epoch (first futures day bar is 00:45 UTC = 08:45 Taipei; the vendor labels it 08:46); `Mode.APPEND` dedup key |
 | `open` / `high` / `low` / `close` | float64 | OHLC |
 | `volume` | int64 | 口數 (contracts / 張) |
 | `amount` | float64 | 成交金額 (≈ volume × avg price, TWD) |
@@ -309,7 +314,8 @@ package's function ↔ the sibling's function:
 | Live snapshot | `fetch_snapshots(api, contracts)` | —（offers funding / OI / basis derived data instead） |
 | Derived data | — | `fetch_funding_rate` / `fetch_open_interest` / `fetch_basis` |
 | Instrument listing | `list_contracts` | `list_symbols` |
-| Write / cursor | `write_parquet` / `read_last_ts` | `write_parquet` / `read_last_open_time` |
+| Write / cursor | `write_parquet` / `read_last_open_time` (bars), `read_last_ts` (ticks) | `write_parquet` / `read_last_open_time` |
+| Bar time col | `open_time`（int64 unix-ms, bar start） | `open_time`（int64 unix-ms, bar start） |
 | Tick timestamp col | `ts`（datetime64[ns, UTC]） | `timestamp_ms`（int64 unix-ms） |
 | Tick direction col | `tick_type`（外盤/內盤, **≠** `is_buyer_maker`） | `is_buyer_maker`（taker side） |
 
@@ -324,14 +330,16 @@ shape. This package is a **reader** — `fetch_ticks` goes through the shioaji
 per-day quota, returns one day for one contract as a DataFrame, and the caller
 writes the file. The sibling is a **producer** — `fetch_aggtrades` batch-pulls
 Binance Vision daily archives, writing one file per symbol-day itself,
-resume-safe across many symbols × many days. Schema style follows each family's
-own bars: this package is tz-aware datetime (`ts`), the sibling is int-ms
-(`timestamp_ms`). The direction columns are **not equivalent** — `tick_type`
+resume-safe across many symbols × many days. Tick time columns differ: this
+package is tz-aware datetime (`ts`, the vendor serves microseconds for
+stocks), the sibling is int-ms (`timestamp_ms`). The direction columns are **not equivalent** — `tick_type`
 is a broker-side 外盤/內盤 code, `is_buyer_maker` is an exchange taker-side flag
 — normalize before any cross-market order-flow comparison.
 
-Caller normalizes if joining across markets — the two are intentionally
-independent.
+The six core bar columns (`open_time`, `open`, `high`, `low`, `close`,
+`volume`) share name, type and meaning across the two packages. Everything
+else is intentionally independent — caller normalizes if joining across
+markets.
 
 ## H. Troubleshooting
 

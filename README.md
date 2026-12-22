@@ -13,19 +13,22 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 > **Data contract:** [`docs/data-contract.md`](docs/data-contract.md) states
 > what shioaji returns, what this package changes, and what the output
 > guarantees. In short: prices, volumes and rows are the vendor's, untouched;
-> the only value the package changes is `ts`, which it converts from Taiwan
-> wall-clock time to the real UTC instant.
+> the only values the package changes are times. Every time is converted from
+> Taiwan wall-clock time to the real UTC instant, and a bar is labelled by the
+> minute it opens in (`open_time`) instead of the minute it closes in.
 
-> **Breaking change in 0.3.0:** `ts` is now the real UTC instant. Earlier
-> versions labelled the vendor's Taiwan wall-clock value as UTC without
-> converting it, so `ts` was eight hours late. Do not append 0.3.0 output to a
-> file written by 0.2.x; see
-> [Upgrading from 0.2.x](docs/data-contract.md#upgrading-from-02x).
+> **Breaking change in 0.4.0:** the `fetch_kbars` time column is now
+> `open_time`: int64 milliseconds, real UTC, the **start** of the bar. It was
+> `ts`, a datetime marking the end of the bar. The name, type and meaning
+> match the sibling `binance-bars`. Ticks and snapshots are unchanged.
+> `Mode.APPEND` refuses a file whose columns differ, so an older file cannot
+> be mixed by accident; see
+> [Upgrading](docs/data-contract.md#upgrading).
 
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.3.0
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.0
 ```
 
 ## Credentials
@@ -152,19 +155,24 @@ releases and the typed views of shioaji 1.7 and later.
 ## DataFrame schemas
 
 The full contract, including what the vendor returns and what this package
-changes, is in [`docs/data-contract.md`](docs/data-contract.md). Every `ts`
+changes, is in [`docs/data-contract.md`](docs/data-contract.md). Every time
 below is the real UTC instant; the vendor serves Taiwan wall-clock time.
 
 ### fetch_kbars
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime (UTC) | **end** of the one-minute bar (the vendor's label), real UTC instant |
+| `open_time` | int64 (ms) | **start** of the one-minute bar, real UTC, milliseconds since the epoch. The vendor labels the bar's end in Taiwan time; the package subtracts eight hours and one minute |
 | `open` / `high` / `low` / `close` | float | OHLC |
 | `volume` | int | 口數（contracts / 張）|
 | `amount` | float | 成交金額 (volume × avg_price, in TWD) |
 
 shioaji `api.kbars` always returns 1-min bars regardless of `interval` arg. Resample downstream for 5m/15m/etc.
+
+A bar holds the trades of `[open_time, open_time + 1 minute)`. The last bar of
+a session also holds the trades stamped at the closing instant, and stock
+after-hours fixed-price trades (14:30 Taipei) appear in ticks but not in bars.
+Details in [`docs/data-contract.md`](docs/data-contract.md).
 
 ### fetch_ticks (8-column DataFrame, one trading day)
 
@@ -195,7 +203,7 @@ dedup. Empty day → typed zero-row frame.
 
 ## Schema diff vs `binance-bars`
 
-Sibling lib `binance-bars` uses int-ms timestamps (`open_time`) and lacks an `amount` (成交金額) column. The two libs are intentionally independent — caller normalizes if joining across markets.
+The six core bar columns are aligned with the sibling lib `binance-bars`: `open_time` (int64 ms, real UTC, bar start), `open`, `high`, `low`, `close`, `volume`. `volume` keeps each market's own unit. Everything else is market-specific: this lib adds `amount` (成交金額), the sibling adds `close_time`. Ticks and snapshots are not aligned — caller normalizes if joining those across markets.
 
 ## Error handling
 

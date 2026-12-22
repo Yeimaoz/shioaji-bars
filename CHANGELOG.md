@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+### Changed
+
+- **Breaking:** the `fetch_kbars` time column is now `open_time`: int64
+  milliseconds since the epoch, real UTC, the **start** of the one-minute
+  bar. It was `ts`, a `datetime64[ns, UTC]` marking the end of the bar. The
+  value is the vendor label minus eight hours and one minute. Name, type and
+  meaning now match `binance-bars`, so the six core bar columns are the same
+  in both packages. `fetch_ticks` and `fetch_snapshots` are unchanged.
+- **Breaking:** `write_parquet` in `Mode.APPEND` raises `ValueError` when the
+  existing file's columns differ from the incoming frame, instead of merging
+  them. Its dedup key is `open_time` for bar files and `ts` otherwise.
+
+### Added
+
+- `read_last_open_time(path)`: the largest `open_time` in a bar file.
+- `docs/data-contract.md`: how bars map to ticks, checked against a live
+  session across futures, stock futures, stocks, an ETF and an option; the
+  session-close exception; stock after-hours trades are not in bars.
+
 ## 0.3.0
 
 ### Changed

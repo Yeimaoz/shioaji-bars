@@ -30,7 +30,7 @@ def test_fetch_kbars_returns_dataframe():
     df = fetch_kbars(api, contract="MTX", interval="1m",
                      start="2024-01-01", end="2024-01-02")
     assert isinstance(df, pd.DataFrame)
-    assert list(df.columns) == ["ts", "open", "high", "low", "close",
+    assert list(df.columns) == ["open_time", "open", "high", "low", "close",
                                  "volume", "amount"]
     assert len(df) == 2
     assert df["close"].iloc[0] == 102.0
@@ -39,24 +39,15 @@ def test_fetch_kbars_returns_dataframe():
     assert kwargs.get("contract") is rolling
 
 
-def test_fetch_kbars_ts_column_is_utc():
-    """ts column must be UTC-aware; README API contract."""
-    api = MagicMock()
-    api.kbars.return_value = _mock_kbars_response()
-    rolling = MagicMock(code="MXFR1")
-    api.Contracts.Futures.MXF = {"MXFR1": rolling}
+def test_fetch_kbars_open_time_is_the_bar_start_in_utc_ms():
+    """shioaji labels a bar with its closing minute in Taiwan wall clock.
 
-    df = fetch_kbars(api, contract="MTX", interval="1m",
-                     start="2024-01-01", end="2024-01-02")
-    assert df["ts"].dt.tz is not None, "ts column must be tz-aware"
-    assert str(df["ts"].dt.tz) in ("UTC", "utc"), f"expected UTC tz, got {df['ts'].dt.tz}"
-
-
-def test_fetch_kbars_ts_is_the_real_utc_instant():
-    """shioaji writes Taiwan wall clock as epoch ns; ts must come out 8 hours earlier."""
+    open_time is that label minus eight hours and one minute, as UTC ms.
+    """
     api = MagicMock()
     raw = _mock_kbars_response()
-    # 2026-12-21 08:46:00 written as if it were an epoch: the first day-session bar.
+    # 2026-12-21 08:46:00 written as if it were an epoch: the first day-session
+    # bar, holding the trades of [08:45, 08:46) Taipei.
     raw.ts = [int(pd.Timestamp("2026-12-21 08:46:00").value),
               int(pd.Timestamp("2026-12-21 08:47:00").value)]
     api.kbars.return_value = raw
@@ -64,9 +55,11 @@ def test_fetch_kbars_ts_is_the_real_utc_instant():
 
     df = fetch_kbars(api, contract="MTX", start="2026-12-21", end="2026-12-21")
 
-    assert list(df["ts"]) == [pd.Timestamp("2026-12-21 00:46:00", tz="UTC"),
-                              pd.Timestamp("2026-12-21 00:47:00", tz="UTC")]
-    assert df["ts"].dt.tz_convert("Asia/Taipei").dt.strftime("%H:%M").tolist() == ["08:46", "08:47"]
+    assert str(df["open_time"].dtype) == "int64"
+    opened = pd.to_datetime(df["open_time"], unit="ms", utc=True)
+    assert list(opened) == [pd.Timestamp("2026-12-21 00:45:00", tz="UTC"),
+                            pd.Timestamp("2026-12-21 00:46:00", tz="UTC")]
+    assert opened.dt.tz_convert("Asia/Taipei").dt.strftime("%H:%M").tolist() == ["08:45", "08:46"]
     # every other value is the vendor's, untouched
     assert df["open"].tolist() == raw.Open
     assert df["volume"].tolist() == raw.Volume
@@ -215,8 +208,8 @@ def test_fetch_snapshots_keeps_a_missing_ts_as_none():
     assert out[0]["ts"] is None
 
 
-def test_fetch_kbars_with_no_bars_keeps_the_ts_dtype():
-    """A range with no bars must still give a nanosecond UTC ts column."""
+def test_fetch_kbars_with_no_bars_keeps_the_open_time_dtype():
+    """A range with no bars must still give an int64 open_time column."""
     api = MagicMock()
     raw = MagicMock()
     raw.ts = raw.Open = raw.High = raw.Low = raw.Close = raw.Volume = raw.Amount = []
@@ -226,4 +219,4 @@ def test_fetch_kbars_with_no_bars_keeps_the_ts_dtype():
     df = fetch_kbars(api, contract="MTX", start="2024-01-01", end="2024-01-01")
 
     assert len(df) == 0
-    assert str(df["ts"].dtype) == "datetime64[ns, UTC]"
+    assert str(df["open_time"].dtype) == "int64"
