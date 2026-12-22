@@ -15,20 +15,13 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 > guarantees. In short: prices, volumes and rows are the vendor's, untouched;
 > the only values the package changes are times. Every time is converted from
 > Taiwan wall-clock time to the real UTC instant, and a bar is labelled by the
-> minute it opens in (`open_time`) instead of the minute it closes in.
-
-> **Breaking change in 0.4.0:** the `fetch_kbars` time column is now
-> `open_time`: int64 milliseconds, real UTC, the **start** of the bar. It was
-> `ts`, a datetime marking the end of the bar. The name, type and meaning
-> match the sibling `binance-bars`. Ticks and snapshots are unchanged.
-> `Mode.APPEND` refuses a file whose columns differ, so an older file cannot
-> be mixed by accident; see
-> [Upgrading](docs/data-contract.md#upgrading).
+> minute it opens in (`open_time`) instead of the minute it closes in. Bars
+> are one-minute only, and a bar range is given in UTC days.
 
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.0
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.1
 ```
 
 ## Credentials
@@ -56,11 +49,7 @@ Environment variables override the file. The file is read when `login()` is
 called, not when the package is imported, and only when the arguments and the
 environment leave a credential missing.
 
-> **Behaviour change in 0.2.2:** a project-local `.env` is no longer read.
-> Earlier versions called `load_dotenv()` when the package was imported, which
-> could pick up a `.env` from the current directory or a parent of the
-> installed package. Move those credentials to `~/.shioaji/.env` or export
-> them as environment variables.
+> A project-local `.env` is not read.
 
 ## Quickstart
 
@@ -70,8 +59,8 @@ environment leave a credential missing.
 # List futures contracts
 python -m shioaji_bars list-contracts --kind futures
 
-# Fetch MTX 1-min kbars (start/end are YYYY-MM-DD)
-python -m shioaji_bars fetch --contract MTX --interval 1m \
+# Fetch MTX 1-min kbars (start/end are UTC days, YYYY-MM-DD, both inclusive)
+python -m shioaji_bars fetch --contract MTX \
     --start 2024-12-01 --end 2024-12-31 \
     --output ./MTX_1min.parquet --mode append
 
@@ -92,8 +81,7 @@ from shioaji_bars import login, logout, list_contracts, fetch_kbars, fetch_ticks
 api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env or ~/.shioaji/.env
 try:
     contracts = list_contracts(api, kind="futures")
-    df = fetch_kbars(api, contract="MTX", interval="1m",
-                     start="2024-12-01", end="2024-12-31")
+    df = fetch_kbars(api, contract="MTX", start="2024-12-01", end="2024-12-31")
     ticks = fetch_ticks(api, contract="TXF", date="2026-06-13")  # one day, raw
     snap = fetch_snapshots(api, contracts=["MTX", "TXF"])
 finally:
@@ -167,7 +155,14 @@ below is the real UTC instant; the vendor serves Taiwan wall-clock time.
 | `volume` | int | 口數（contracts / 張）|
 | `amount` | float | 成交金額 (volume × avg_price, in TWD) |
 
-shioaji `api.kbars` always returns 1-min bars regardless of `interval` arg. Resample downstream for 5m/15m/etc.
+Bars are one-minute only: that is all shioaji serves, and the package does not
+build other timeframes. Build 5m / 15m / daily bars from them downstream.
+
+`start` and `end` are UTC calendar days (`YYYY-MM-DD` str or `datetime.date`),
+both inclusive. The frame holds exactly the bars with
+`start 00:00 UTC <= open_time < (end + 1 day) 00:00 UTC`. A UTC day never
+splits a Taiwan session: it holds that date's day session and the night
+session that opens the same afternoon (07:00–21:00 UTC).
 
 A bar holds the trades of `[open_time, open_time + 1 minute)`. The last bar of
 a session also holds the trades stamped at the closing instant, and stock
@@ -190,8 +185,8 @@ merge; the exchange-side aggregate id cannot be reconstructed client-side). One
 day per call; loop + resume for multi-day backfills. `tick_type` is a
 **broker-side** direction code and is **not** equivalent to a crypto exchange's
 `is_buyer_maker` taker-side flag — do not mix across markets. Per-day files use
-`Mode.OVERWRITE` so legitimate same-`ts` trades are not lost to `APPEND`'s by-`ts`
-dedup. Empty day → typed zero-row frame.
+`Mode.OVERWRITE`; `Mode.APPEND` is for bar frames only, because trades share
+timestamps and have no key to merge on. Empty day → typed zero-row frame.
 
 ### fetch_snapshots (returns `list[dict]`, NOT DataFrame)
 

@@ -22,7 +22,7 @@ def test_cli_list_contracts_dispatches():
 def test_cli_fetch_writes_parquet(tmp_path):
     fake_api = MagicMock()
     df = pd.DataFrame({
-        "ts": pd.to_datetime(["2024-01-01T00:00:00Z"], utc=True),
+        "open_time": pd.Series([1704067200000], dtype="int64"),
         "open": [100.0], "high": [101.0], "low": [99.0], "close": [100.5],
         "volume": [1000], "amount": [100500.0],
     })
@@ -32,7 +32,6 @@ def test_cli_fetch_writes_parquet(tmp_path):
          patch("shioaji_bars.cli.fetch_kbars", return_value=df), \
          patch.object(sys, "argv", ["shioaji-bars", "fetch",
                                      "--contract", "MTX",
-                                     "--interval", "1m",
                                      "--start", "2024-01-01",
                                      "--end", "2024-01-02",
                                      "--output", str(out),
@@ -52,7 +51,7 @@ def test_cmd_fetch_empty_df_overwrite_does_not_destroy_existing(tmp_path):
 
     # Pre-create parquet with existing data
     existing_df = pd.DataFrame({
-        "ts": pd.to_datetime(["2024-01-01T00:00:00Z"], utc=True),
+        "open_time": pd.Series([1704067200000], dtype="int64"),
         "open": [100.0], "high": [101.0], "low": [99.0], "close": [100.5],
         "volume": [1000], "amount": [100500.0],
     })
@@ -63,7 +62,7 @@ def test_cmd_fetch_empty_df_overwrite_does_not_destroy_existing(tmp_path):
     empty_df = pd.DataFrame(columns=existing_df.columns)
     fake_api = MagicMock()
     args = argparse.Namespace(
-        contract="MTX", interval="1m",
+        contract="MTX",
         start="2024-01-01", end="2024-01-01",
         output=str(out), mode="overwrite",
     )
@@ -83,7 +82,7 @@ def test_cmd_fetch_empty_df_append_does_not_modify_existing(tmp_path):
     from shioaji_bars.parquet_io import write_parquet, Mode
 
     existing_df = pd.DataFrame({
-        "ts": pd.to_datetime(["2024-01-01T00:00:00Z"], utc=True),
+        "open_time": pd.Series([1704067200000], dtype="int64"),
         "open": [100.0], "high": [101.0], "low": [99.0], "close": [100.5],
         "volume": [1000], "amount": [100500.0],
     })
@@ -94,7 +93,7 @@ def test_cmd_fetch_empty_df_append_does_not_modify_existing(tmp_path):
     empty_df = pd.DataFrame(columns=existing_df.columns)
     fake_api = MagicMock()
     args = argparse.Namespace(
-        contract="MTX", interval="1m",
+        contract="MTX",
         start="2024-01-01", end="2024-01-01",
         output=str(out), mode="append",
     )

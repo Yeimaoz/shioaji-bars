@@ -9,8 +9,9 @@ the vendor's values is changed. See docs/data-contract.md.
 
 from __future__ import annotations
 
+import calendar
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -34,7 +35,6 @@ FUT_SHORTCODE_MAP = {
     "TXF": "TXF",   # 大台
     "TMF": "TMF",   # 微台
 }
-_FUT_SHORTCODE_MAP = FUT_SHORTCODE_MAP  # pre-0.2.2 private name
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
@@ -130,43 +130,36 @@ def _vendor_bar_ts_to_open_time_ms(ts_ns: list[int]) -> pd.Series:
     return start_ns // 1_000_000
 
 
-def _to_iso_date(t: str | datetime) -> str:
-    """Convert start/end argument to YYYY-MM-DD string in Taiwan local time (CST, UTC+8).
+def _utc_day(value: str | date, name: str) -> date:
+    """Parse a `start` / `end` argument: a UTC calendar day, nothing finer."""
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    raise TypeError(f"{name} must be a YYYY-MM-DD str or a datetime.date, got {value!r}")
 
-    shioaji's kbars API interprets the date string as Taiwan Standard Time (UTC+8).
-    If a tz-aware datetime is given, it is first converted to Asia/Taipei before
-    taking the date, so that e.g. datetime(2024,1,1,20,0,tzinfo=timezone.utc)
-    correctly becomes '2024-01-02' (CST 04:00 next day).
 
-    str arguments are passed through unchanged and assumed to already be in Taiwan
-    local date format (YYYY-MM-DD).
-    """
-    if isinstance(t, datetime):
-        if t.tzinfo is not None:
-            t = t.astimezone(_TAIPEI_TZ)
-        return t.strftime("%Y-%m-%d")
-    return t  # assume already correct
+_DAY_MS = 86_400_000
 
 
 def fetch_kbars(
     api: Any,
     contract: str,
-    interval: str = "1m",
-    start: str | datetime | None = None,
-    end: str | datetime | None = None,
+    *,
+    start: str | date,
+    end: str | date,
 ) -> pd.DataFrame:
-    """Fetch historical kbars from shioaji.
+    """Fetch historical one-minute kbars from shioaji.
+
+    shioaji serves one-minute bars only, and so does this function. Build
+    longer bars from them downstream.
 
     Args:
         api: logged-in shioaji.Shioaji() instance
         contract: "MTX" / "TXF" / "TMF" shortcode, "MXFM4"-style explicit
             delivery code, or 4-digit stock code.
-        interval: INFORMATIONAL ONLY -- shioaji api.kbars always returns 1-min
-            bars regardless of this arg. Kept for API symmetry with binance-bars.
-            Resample downstream if you want 5m/15m/etc.
-        start: YYYY-MM-DD str or datetime (tz-aware datetimes are converted to
-            Asia/Taipei before extracting the date)
-        end: YYYY-MM-DD str or datetime (same timezone handling as start)
+        start: first UTC calendar day, YYYY-MM-DD str or datetime.date
+        end: last UTC calendar day, inclusive
 
     Returns:
         DataFrame cols: open_time (int64 UTC ms), open, high, low, close,
@@ -179,19 +172,22 @@ def fetch_kbars(
         (vendor label 08:46 Taipei) has open_time 00:45 UTC and holds the
         trades of [00:45, 00:46). The last bar of a session also holds the
         trades stamped at the closing instant; see docs/data-contract.md.
-        `start` / `end` select Taiwan calendar dates, so one date returns that
-        date's day session and its evening hours up to 23:59 Taipei.
+
+        The result holds exactly the bars with
+        start 00:00 UTC <= open_time < (end + 1 day) 00:00 UTC. A UTC day never
+        splits a Taiwan session: it holds that date's day session (from 00:45
+        UTC) and the night session that opens the same afternoon (07:00-21:00
+        UTC). shioaji itself selects by Taiwan calendar date, so the function
+        requests `start` through `end + 1 day` from it and trims.
     """
-    if interval != "1m":
-        logger.warning(
-            "[fetch_kbars] interval=%r is informational only — shioaji always returns "
-            "1-min bars regardless of this argument. Resample downstream if needed.",
-            interval,
-        )
+    first, last = _utc_day(start, "start"), _utc_day(end, "end")
+    if first > last:
+        raise ValueError(f"start {first} is after end {last}")
     c = _resolve_contract(api, contract)
-    if start is None or end is None:
-        raise ValueError("start and end required for fetch_kbars")
-    raw = api.kbars(contract=c, start=_to_iso_date(start), end=_to_iso_date(end))
+    # A UTC day runs 08:00 Taipei to 08:00 Taipei the next day, so the vendor
+    # needs one more Taiwan date than the caller asked for.
+    raw = api.kbars(contract=c, start=first.isoformat(),
+                    end=(last + timedelta(days=1)).isoformat())
     # shioaji returns object with attribute lists (ts in ns, Taiwan wall clock,
     # labelled with the minute the bar closes in)
     df = pd.DataFrame({
@@ -203,7 +199,9 @@ def fetch_kbars(
         "volume": list(raw.Volume),
         "amount": list(raw.Amount),
     })
-    return df
+    lo = calendar.timegm(first.timetuple()) * 1000
+    hi = calendar.timegm(last.timetuple()) * 1000 + _DAY_MS
+    return df[(df["open_time"] >= lo) & (df["open_time"] < hi)].reset_index(drop=True)
 
 
 # Canonical fetch_ticks output schema. shioaji's Ticks object exposes 8 parallel

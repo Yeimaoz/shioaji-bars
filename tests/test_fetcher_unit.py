@@ -1,16 +1,17 @@
-from datetime import datetime, timezone
+from datetime import date, datetime
 from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
 
-from shioaji_bars.fetcher import fetch_kbars, fetch_snapshots, _to_iso_date
+from shioaji_bars.fetcher import fetch_kbars, fetch_snapshots
 
 
 def _mock_kbars_response():
     """shioaji api.kbars returns object with .ts/.Open/.High/.Low/.Close/.Volume/.Amount lists."""
     obj = MagicMock()
-    obj.ts = [1704067200_000_000_000, 1704067260_000_000_000]  # ns int
+    # 2024-01-01 08:46 and 08:47 Taiwan wall clock, written as epoch ns
+    obj.ts = [1704098760_000_000_000, 1704098820_000_000_000]
     obj.Open = [100.0, 101.0]
     obj.High = [105.0, 106.0]
     obj.Low = [95.0, 96.0]
@@ -27,7 +28,7 @@ def test_fetch_kbars_returns_dataframe():
     rolling = MagicMock(code="MXFR1")
     api.Contracts.Futures.MXF = {"MXFR1": rolling, "MXFM4": MagicMock(code="MXFM4")}
 
-    df = fetch_kbars(api, contract="MTX", interval="1m",
+    df = fetch_kbars(api, contract="MTX",
                      start="2024-01-01", end="2024-01-02")
     assert isinstance(df, pd.DataFrame)
     assert list(df.columns) == ["open_time", "open", "high", "low", "close",
@@ -73,30 +74,10 @@ def test_fetch_kbars_uses_explicit_contract_code():
     specific = MagicMock(code="MXFM4")
     # H2 fix: dict form for group; explicit code lookup uses dict key
     api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1"), "MXFM4": specific}
-    fetch_kbars(api, contract="MXFM4", interval="1m",
+    fetch_kbars(api, contract="MXFM4",
                 start="2024-01-01", end="2024-01-02")
     _args, kwargs = api.kbars.call_args
     assert kwargs.get("contract") is specific
-
-
-def test_fetch_kbars_raises_when_start_is_none():
-    """start=None must raise ValueError immediately."""
-    api = MagicMock()
-    rolling = MagicMock(code="MXFR1")
-    api.Contracts.Futures.MXF = {"MXFR1": rolling}
-
-    with pytest.raises(ValueError, match="start and end required"):
-        fetch_kbars(api, contract="MTX", start=None, end="2024-01-02")
-
-
-def test_fetch_kbars_raises_when_end_is_none():
-    """end=None must raise ValueError immediately."""
-    api = MagicMock()
-    rolling = MagicMock(code="MXFR1")
-    api.Contracts.Futures.MXF = {"MXFR1": rolling}
-
-    with pytest.raises(ValueError, match="start and end required"):
-        fetch_kbars(api, contract="MTX", start="2024-01-01", end=None)
 
 
 def test_fetch_kbars_raises_for_unknown_contract():
@@ -147,38 +128,72 @@ def test_fetch_kbars_r1_fallback_logs_warning(caplog):
     )
 
 
-def test_fetch_kbars_interval_non_1m_logs_warning(caplog):
-    """Passing interval != '1m' must emit a warning (shioaji ignores the value)."""
+def _bars_at(labels):
+    """A kbars response whose bars carry these Taiwan wall-clock labels."""
+    raw = MagicMock()
+    raw.ts = [int(pd.Timestamp(label).value) for label in labels]
+    n = len(labels)
+    raw.Open = raw.High = raw.Low = raw.Close = [100.0] * n
+    raw.Volume = [1] * n
+    raw.Amount = [100.0] * n
+    return raw
+
+
+def _mtx_api(raw):
     api = MagicMock()
-    api.kbars.return_value = _mock_kbars_response()
-    rolling = MagicMock(code="MXFR1")
-    api.Contracts.Futures.MXF = {"MXFR1": rolling}
-
-    with caplog.at_level("WARNING"):
-        fetch_kbars(api, contract="MTX", interval="5m",
-                    start="2024-01-01", end="2024-01-02")
-
-    assert any("interval" in r.message and "informational" in r.message
-               for r in caplog.records), (
-        "expected warning about interval being informational-only"
-    )
+    api.kbars.return_value = raw
+    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
+    return api
 
 
-def test_to_iso_date_naive_datetime():
-    """Naive datetime uses strftime directly (no tz conversion)."""
-    dt = datetime(2024, 1, 15, 8, 30)
-    assert _to_iso_date(dt) == "2024-01-15"
+def test_fetch_kbars_returns_exactly_the_requested_utc_days():
+    """shioaji selects by Taiwan date; the caller asks for UTC days."""
+    api = _mtx_api(_bars_at([
+        "2026-12-21 05:00:00",  # night session of the 18th: 2026-12-20 20:59 UTC
+        "2026-12-21 08:00:00",  # 2026-12-20 23:59 UTC
+        "2026-12-21 08:01:00",  # 2026-12-21 00:00 UTC, first minute of the day
+        "2026-12-21 08:46:00",  # day session
+        "2026-12-22 05:00:00",  # night session, 2026-12-21 20:59 UTC
+        "2026-12-22 08:00:00",  # 2026-12-21 23:59 UTC, last minute of the day
+        "2026-12-22 08:01:00",  # 2026-12-22 00:00 UTC
+        "2026-12-22 08:46:00",
+    ]))
+
+    df = fetch_kbars(api, contract="MTX", start="2026-12-21", end="2026-12-21")
+
+    opened = pd.to_datetime(df["open_time"], unit="ms", utc=True)
+    assert opened.dt.strftime("%m-%d %H:%M").tolist() == [
+        "12-21 00:00", "12-21 00:45", "12-21 20:59", "12-21 23:59"]
+    assert df.index.tolist() == [0, 1, 2, 3]
 
 
-def test_to_iso_date_utc_datetime_near_cst_midnight():
-    """UTC 20:00 on Jan 1 = CST 04:00 Jan 2 → should return '2024-01-02'."""
-    dt = datetime(2024, 1, 1, 20, 0, tzinfo=timezone.utc)
-    assert _to_iso_date(dt) == "2024-01-02"
+def test_fetch_kbars_asks_the_vendor_for_one_more_taiwan_date():
+    api = _mtx_api(_bars_at([]))
+    fetch_kbars(api, contract="MTX", start="2026-12-21", end=date(2026, 12, 23))
+    kwargs = api.kbars.call_args.kwargs
+    assert (kwargs["start"], kwargs["end"]) == ("2026-12-21", "2026-12-24")
 
 
-def test_to_iso_date_str_passthrough():
-    """String input passes through unchanged."""
-    assert _to_iso_date("2024-03-21") == "2024-03-21"
+def test_fetch_kbars_rejects_a_datetime():
+    """A range is whole UTC days; a time of day has no meaning here."""
+    api = _mtx_api(_bars_at([]))
+    with pytest.raises(TypeError, match="start must be"):
+        fetch_kbars(api, contract="MTX", start=datetime(2026, 12, 21, 9), end="2026-12-21")
+    api.kbars.assert_not_called()
+
+
+def test_fetch_kbars_rejects_a_malformed_date():
+    api = _mtx_api(_bars_at([]))
+    with pytest.raises(ValueError):
+        fetch_kbars(api, contract="MTX", start="2026/12/21", end="2026-12-21")
+    api.kbars.assert_not_called()
+
+
+def test_fetch_kbars_rejects_start_after_end():
+    api = _mtx_api(_bars_at([]))
+    with pytest.raises(ValueError, match="after end"):
+        fetch_kbars(api, contract="MTX", start="2026-12-22", end="2026-12-21")
+    api.kbars.assert_not_called()
 
 
 def test_fetch_snapshots_returns_list_of_dicts():
