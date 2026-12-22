@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import shioaji_bars
-from shioaji_bars import fetch_snapshots, list_contracts
+from shioaji_bars import fetch_kbars, list_contracts
 
 
 class _TypedView:
@@ -48,11 +48,14 @@ def _api(futures=None, stocks=None):
     return api
 
 
+def _fetch(api, contract):
+    return fetch_kbars(api, contract=contract, start="2024-01-01", end="2024-01-01")
+
+
 def _resolved(api, contract):
     """The contract object that `contract` resolves to, via the public API."""
-    fetch_snapshots(api, contracts=[contract])
-    (resolved,), _kwargs = api.snapshots.call_args
-    return resolved[0]
+    _fetch(api, contract)
+    return api.kbars.call_args.kwargs["contract"]
 
 
 @pytest.mark.parametrize("by_attr", [True, False], ids=["attr", "item-only"])
@@ -104,19 +107,19 @@ def test_unknown_symbol_raises_valueerror_on_typed_view(symbol):
     })
     api = _api(futures=futures, stocks=stocks)
     with pytest.raises(ValueError, match="could not resolve contract"):
-        fetch_snapshots(api, contracts=[symbol])
+        _fetch(api, symbol)
 
 
 def test_shortcode_without_group_raises_valueerror_on_typed_view():
     api = _api(futures=_TypedView({}), stocks=_TypedView({}))
     with pytest.raises(ValueError, match="could not resolve contract"):
-        fetch_snapshots(api, contracts=["MTX"])
+        _fetch(api, "MTX")
 
 
 def test_shortcode_without_rolling_key_raises_valueerror_on_typed_view():
     futures = _TypedView({"MXF": _TypedView({"MXFM4": _leaf("MXFM4")})})
     with pytest.raises(ValueError, match="Cannot resolve front-month"):
-        fetch_snapshots(_api(futures=futures), contracts=["MTX"])
+        _fetch(_api(futures=futures), "MTX")
 
 
 def test_otc_stock_resolves_on_dict_groups():

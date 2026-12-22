@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+The package now does one thing: one-minute bars, plus the contract listing
+needed to ask for them.
+
+### Removed
+
+- **Breaking:** `fetch_ticks` and the CLI `fetch-ticks` command.
+- **Breaking:** `fetch_snapshots` and the CLI `snapshots` command.
+
+Call shioaji's `api.ticks` / `api.snapshots` directly for those, or pin
+`v0.4.1`.
+
 ## 0.4.1
 
 ### Changed

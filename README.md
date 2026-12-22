@@ -2,13 +2,12 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI + Python lib dual API. Parquet output. Requires shioaji API token.
+Historical one-minute OHLCV bar fetcher for shioaji (永豐金證券) SDK. CLI + Python lib dual API. Parquet output. Requires shioaji API token.
 
 > **Usage skill:** an agent-oriented usage guide lives at
 > [`skills/shioaji-bars/SKILL.md`](skills/shioaji-bars/SKILL.md) — credentials,
-> the Taiwan trading-session re-fetch ban, fetch_kbars / fetch_ticks /
-> fetch_snapshots / list_contracts, output schemas, and the public-crypto
-> contrast.
+> the Taiwan trading-session re-fetch ban, fetch_kbars / list_contracts, the
+> output schema, and the public-crypto contrast.
 
 > **Data contract:** [`docs/data-contract.md`](docs/data-contract.md) states
 > what shioaji returns, what this package changes, and what the output
@@ -21,7 +20,7 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.4.1
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.5.0
 ```
 
 ## Credentials
@@ -63,27 +62,17 @@ python -m shioaji_bars list-contracts --kind futures
 python -m shioaji_bars fetch --contract MTX \
     --start 2024-12-01 --end 2024-12-31 \
     --output ./MTX_1min.parquet --mode append
-
-# Fetch one trading day of raw ticks (per-day file; OVERWRITE)
-# WARNING: heavy on the daily quota — one day at a time, resume; run after the close.
-python -m shioaji_bars fetch-ticks --contract TXF --date 2026-06-13 \
-    --output ./TXF/2026-06-13.parquet
-
-# Current snapshots
-python -m shioaji_bars snapshots --contracts MTX,TXF,TMF
 ```
 
 ### Python lib
 
 ```python
-from shioaji_bars import login, logout, list_contracts, fetch_kbars, fetch_ticks, fetch_snapshots
+from shioaji_bars import login, logout, list_contracts, fetch_kbars
 
 api = login()  # reads SHIOAJI_API_KEY + SHIOAJI_SECRET from env or ~/.shioaji/.env
 try:
     contracts = list_contracts(api, kind="futures")
     df = fetch_kbars(api, contract="MTX", start="2024-12-01", end="2024-12-31")
-    ticks = fetch_ticks(api, contract="TXF", date="2026-06-13")  # one day, raw
-    snap = fetch_snapshots(api, contracts=["MTX", "TXF"])
 finally:
     logout(api)
 ```
@@ -94,8 +83,6 @@ finally:
 |---|---|---|---|
 | `list-contracts` | `list_contracts` | token | shioaji ≥1.5 may return `[]` — see Known limitations |
 | `fetch` | `fetch_kbars` | token + market-data scope | counts toward daily quota |
-| `fetch-ticks` | `fetch_ticks` | token + market-data scope | **heavy** on daily quota; one day per call; raw, not aggregated; run after the close |
-| `snapshots` | `fetch_snapshots` | token + market-data scope | live polling, not subscribe |
 
 ## Known limitations
 
@@ -166,39 +153,12 @@ session that opens the same afternoon (07:00–21:00 UTC).
 
 A bar holds the trades of `[open_time, open_time + 1 minute)`. The last bar of
 a session also holds the trades stamped at the closing instant, and stock
-after-hours fixed-price trades (14:30 Taipei) appear in ticks but not in bars.
+after-hours fixed-price trades (14:30 Taipei) have no bar.
 Details in [`docs/data-contract.md`](docs/data-contract.md).
-
-### fetch_ticks (8-column DataFrame, one trading day)
-
-| Column | dtype | Notes |
-|---|---|---|
-| `ts` | datetime (UTC) | trade timestamp, real UTC instant; **not unique** (same-ts trades preserved) |
-| `price` | float | trade print price (shioaji's native field name is `close`) |
-| `volume` | int | trade size |
-| `bid_price` / `ask_price` | float | best bid / ask at print time |
-| `bid_volume` / `ask_volume` | int | best-bid / best-ask size |
-| `tick_type` | int8 | broker-side direction: 1=外盤/buy, 2=內盤/sell, 0=undetermined |
-
-`fetch_ticks` stores **raw** ticks verbatim — no aggregation (no aggTrades-style
-merge; the exchange-side aggregate id cannot be reconstructed client-side). One
-day per call; loop + resume for multi-day backfills. `tick_type` is a
-**broker-side** direction code and is **not** equivalent to a crypto exchange's
-`is_buyer_maker` taker-side flag — do not mix across markets. Per-day files use
-`Mode.OVERWRITE`; `Mode.APPEND` is for bar frames only, because trades share
-timestamps and have no key to merge on. Empty day → typed zero-row frame.
-
-### fetch_snapshots (returns `list[dict]`, NOT DataFrame)
-
-```python
-[{"code": "MXFR1", "close": 18000.0, "volume": 12345, "ts": 1704067260_000_000_000}, ...]
-```
-
-`ts` here is a nanosecond-precision int, real UTC (the vendor value minus eight hours). Convert via `pd.to_datetime(ts, unit="ns", utc=True)` if needed.
 
 ## Schema diff vs `binance-bars`
 
-The six core bar columns are aligned with the sibling lib `binance-bars`: `open_time` (int64 ms, real UTC, bar start), `open`, `high`, `low`, `close`, `volume`. `volume` keeps each market's own unit. Everything else is market-specific: this lib adds `amount` (成交金額), the sibling adds `close_time`. Ticks and snapshots are not aligned — caller normalizes if joining those across markets.
+The six core bar columns are aligned with the sibling lib `binance-bars`: `open_time` (int64 ms, real UTC, bar start), `open`, `high`, `low`, `close`, `volume`. `volume` keeps each market's own unit. Everything else is market-specific: this lib adds `amount` (成交金額), the sibling adds `close_time`.
 
 ## Error handling
 

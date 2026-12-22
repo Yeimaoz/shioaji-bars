@@ -9,11 +9,11 @@ is the vendor's value, untouched.
 | | Vendor (shioaji) | This package |
 |---|---|---|
 | Prices, volumes, amounts | as served | **unchanged** |
-| Rows | as served | **unchanged**: no aggregation, resampling, filling or dedup in the `fetch_*` functions. `fetch_kbars` returns the rows of the UTC days asked for |
+| Rows | as served | **unchanged**: no aggregation, resampling, filling or dedup. `fetch_kbars` returns the rows of the UTC days asked for |
 | Bar range | Taiwan calendar dates | **UTC calendar days** |
 | Timestamps | Taiwan wall clock written as an epoch, no timezone | **converted to the real UTC instant** |
 | Bar label | the minute the bar **closes** in | **the minute the bar opens in** (`open_time`) |
-| Column names | `Open` / `High` / `Low` / `Close` / `Volume` / `Amount`; tick price is `close` | lower-cased; tick `close` renamed to `price`; bar `ts` renamed to `open_time` |
+| Column names | `Open` / `High` / `Low` / `Close` / `Volume` / `Amount` / `ts` | lower-cased; `ts` renamed to `open_time` |
 | Column types | Python lists | fixed dtypes (see each table) |
 
 The two time changes are the only changes to a value. Both are exact and
@@ -27,23 +27,20 @@ with two index futures, a stock future, a stock, an ETF and an index option.
 
 - **`ts` is Taiwan wall-clock time written as if it were an epoch.** It is an
   integer of nanoseconds with no timezone attached. Reading it as UTC gives a
-  time that is eight hours late. This holds for `api.kbars`, `api.ticks` and
-  `api.snapshots`.
+  time that is eight hours late.
 - **A bar is labelled by the minute it closes in.** The first day-session
   futures bar carries `08:46`, the first stock bar `09:01`.
 - **`api.kbars(start, end)` selects Taiwan calendar dates.** One date returns
   that date's day session and its evening hours up to `23:59`.
-- **`api.ticks(date)` selects a trading day.** For futures it starts with the
-  previous session's `15:00` evening open and ends at the day-session close.
 - Bars are always one minute. No other timeframe is served.
-- Tick timestamps carry milliseconds for futures and microseconds for stocks.
 
-### How bars map to ticks
+### Which trades a bar holds
 
-For one trading day, each instrument's ticks were summed per minute and
-compared with the vendor's bars on volume and on open / high / low / close.
+For one trading day, each instrument's trades (the vendor's `api.ticks`)
+were summed per minute and compared with the vendor's bars on volume and on
+open / high / low / close.
 
-| Instrument | Bars compared | Bars equal to ticks of `[label − 1 min, label)` |
+| Instrument | Bars compared | Bars equal to the trades of `[label − 1 min, label)` |
 |---|---|---|
 | Index future (small) | 1140 | 1139 |
 | Index future (large) | 1138 | 1138 |
@@ -66,22 +63,19 @@ none of them. So:
     bar labelled `13:30`. There are no bars for `13:26`–`13:29`, when the
     closing call auction runs without trades. This is the one bar that did
     not match above.
-- **Stock after-hours fixed-price trades (`14:30`) are in ticks but not in
-  bars.**
+- **Stock after-hours fixed-price trades (`14:30`) have no bar.**
 
 The option sample is too thin to prove more than "no counter-example".
 
 ## What the package changes
 
-1. **Every time becomes the real UTC instant** in `fetch_kbars`,
-   `fetch_ticks` and `fetch_snapshots`. The package reads the vendor value as
-   Asia/Taipei and converts it to UTC.
+1. **The bar time becomes the real UTC instant.** The package reads the
+   vendor value as Asia/Taipei and converts it to UTC.
 2. **A bar is labelled by its opening minute.** `fetch_kbars` returns
    `open_time` = vendor label − 8 hours − 1 minute, as int64 milliseconds
    since the epoch. Name, type and meaning match `open_time` in the sibling
    package `binance-bars`.
-3. **Column names** are lower-cased, and the tick field `close` is renamed
-   `price` because it is a trade print, not a bar close.
+3. **Column names** are lower-cased.
 4. **Dtypes** are fixed as listed below.
 5. **Bar range.** `fetch_kbars(start, end)` takes UTC calendar days, both
    inclusive, and returns exactly the bars with
@@ -93,11 +87,9 @@ The option sample is too thin to prove more than "no counter-example".
 
 What it does **not** change:
 
-- No rows are added or merged by the `fetch_*` functions, and none are
-  dropped inside the requested range. Ticks that share a timestamp are all
-  kept.
+- No rows are added or merged by `fetch_kbars`, and none are dropped inside
+  the requested range.
 - No timeframe other than one minute is built.
-- `fetch_ticks(date)` keeps the vendor's meaning: one trading day.
 - Which trades a bar holds. In particular the session-close exception above
   is carried over as is; see the note under `fetch_kbars`.
 
@@ -105,8 +97,6 @@ What it does **not** change:
 with the existing file, keeps the last row per `open_time` and sorts by it.
 It accepts bar frames only, and raises `ValueError` if the frame has no
 `open_time` or the existing file's columns differ from the incoming frame.
-Ticks share timestamps and have no key to merge on: write per-day tick files
-with `Mode.OVERWRITE`.
 
 ## Output contract
 
@@ -135,32 +125,10 @@ it:
 
 Nothing is known earlier than it happened: the closing print is still only
 available once the bar is complete. If you need the exact time of a closing
-print, use `fetch_ticks`.
+print, read the vendor's `api.ticks`.
 
 An empty range returns a zero-row frame with the same columns and an int64
 `open_time`.
-
-### `fetch_ticks(api, contract, date)` → `DataFrame`
-
-| Column | dtype | Meaning | Source |
-|---|---|---|---|
-| `ts` | `datetime64[ns, UTC]` | real UTC instant of the trade; **not unique** | vendor `ts`, converted |
-| `price` | float64 | trade print price | vendor `close`, renamed |
-| `volume` | int64 | trade size | vendor, unchanged |
-| `bid_price` / `ask_price` | float64 | best bid / ask at print time | vendor, unchanged |
-| `bid_volume` / `ask_volume` | int64 | best-bid / best-ask size | vendor, unchanged |
-| `tick_type` | int8 | broker-side direction: 1 = buy, 2 = sell, 0 = undetermined | vendor, unchanged |
-
-An empty day returns a zero-row frame with the same columns and dtypes.
-
-### `fetch_snapshots(api, contracts)` → `list[dict]`
-
-| Key | Type | Meaning | Source |
-|---|---|---|---|
-| `code` | str | contract code | vendor, unchanged |
-| `close` | float | last price | vendor, unchanged |
-| `volume` | int | volume | vendor, unchanged |
-| `ts` | int or `None` | nanoseconds since the epoch, real UTC | vendor `ts` minus eight hours |
 
 ## Shared with `binance-bars`
 
@@ -173,8 +141,7 @@ Six bar columns have the same name, type and meaning in both packages:
 | `volume` | same name; the unit is each market's own |
 
 Everything else is market-specific and not aligned: `amount` exists only
-here, `close_time` only there, and ticks and snapshots have their own
-columns in each package.
+here, `close_time` only there.
 
 ## Reading the output
 
@@ -189,7 +156,4 @@ opened.dt.tz_convert("Asia/Taipei")
 
 # The vendor's original bar label (closing minute, Taiwan wall clock, epoch ns)
 (df["open_time"] + 60_000 + 8 * 3_600_000) * 1_000_000
-
-# Ticks: Taiwan wall-clock time
-ticks["ts"].dt.tz_convert("Asia/Taipei")
 ```

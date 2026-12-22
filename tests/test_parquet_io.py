@@ -36,12 +36,10 @@ def test_append_creates_the_file_when_missing(tmp_path):
 
 
 def test_append_refuses_a_frame_without_open_time(tmp_path):
-    """Ticks share timestamps, so merging them on a time key would drop trades."""
-    path = tmp_path / "ticks.parquet"
-    ticks = pd.DataFrame({"ts": pd.to_datetime(["2024-01-01T00:00:00Z"] * 2, utc=True),
-                          "price": [1.0, 2.0]})
+    path = tmp_path / "other.parquet"
+    other = pd.DataFrame({"code": ["MXFR1"], "close": [1.0]})
     with pytest.raises(ValueError, match="bar frames only"):
-        write_parquet(ticks, path, mode=Mode.APPEND)
+        write_parquet(other, path, mode=Mode.APPEND)
     assert not path.exists()
 
 
@@ -54,14 +52,6 @@ def test_append_refuses_a_file_with_other_columns(tmp_path):
         write_parquet(_bars([(60_000, 101.0)]), path, mode=Mode.APPEND)
 
     pd.testing.assert_frame_equal(pd.read_parquet(path), stored)
-
-
-def test_overwrite_keeps_rows_that_share_a_timestamp(tmp_path):
-    path = tmp_path / "ticks.parquet"
-    ticks = pd.DataFrame({"ts": pd.to_datetime(["2024-01-01T00:00:00Z"] * 2, utc=True),
-                          "price": [1.0, 2.0]})
-    write_parquet(ticks, path, mode=Mode.OVERWRITE)
-    assert pd.read_parquet(path)["price"].tolist() == [1.0, 2.0]
 
 
 def test_skip_leaves_an_existing_file_alone(tmp_path):
