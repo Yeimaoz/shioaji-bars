@@ -20,7 +20,7 @@ Historical one-minute OHLCV bar fetcher for shioaji (永豐金證券) SDK. CLI +
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.5.0
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.6.0
 ```
 
 ## Credentials
@@ -81,31 +81,22 @@ finally:
 
 | Subcommand | Lib method | Needs | Notes |
 |---|---|---|---|
-| `list-contracts` | `list_contracts` | token | shioaji ≥1.5 may return `[]` — see Known limitations |
+| `list-contracts` | `list_contracts` | token | raises if the SDK cannot enumerate the category |
 | `fetch` | `fetch_kbars` | token + market-data scope | counts toward daily quota |
 
 ## Known limitations
 
-**shioaji ≥1.5 contract iteration**: the SDK's `ContractCategory` /
-`ContractGroup` containers in 1.5+ may raise Pydantic validation errors
-mid-iteration (server occasionally returns `code: int` where schema
-expects `str`). `list_contracts` is defensive — it returns `[]` (with
-warning) rather than emitting `{code: None}` placeholder entries. For
-known contract codes use direct SDK access instead:
+**`list_contracts` errors**: anything the SDK raises while a category is
+enumerated propagates, and a category with no contracts raises
+`RuntimeError`. A partial or empty list is never returned. If your SDK
+version cannot enumerate, look a known code up directly:
 
 ```python
 contract = api.Contracts.Futures.MXF.get("MXFR1")
-df = fetch_kbars(api, contract="MTX", start="2024-12-01", end="2024-12-31")
 ```
 
 `fetch_kbars` resolves shortcodes (MTX/TXF/TMF) via the rolling key
-(`MXFR1` etc.) which works on all SDK versions.
-
-**list-contracts exit code**: `list-contracts` returns exit code 0 even when
-the result is empty (e.g. because shioaji 1.5+ iteration fails). This is a
-known limitation; shell scripts that require a non-zero exit on empty results
-must check the output explicitly (e.g. count lines). Changing the exit code
-would be a breaking change for scripts that currently rely on exit 0.
+(`MXFR1` etc.) and does not depend on enumeration.
 
 **indexs kind spelling**: `Kind = Literal[..., 'indexs']` mirrors the
 shioaji SDK's own `api.Contracts.Indexs` attribute name (which itself is a
