@@ -115,7 +115,9 @@ _TAIPEI_OFFSET_NS = 8 * 3600 * 1_000_000_000
 
 def _vendor_ts_to_utc(ts_ns: list[int]) -> pd.DatetimeIndex:
     """shioaji `ts` (Taiwan wall clock written as epoch ns) -> real UTC instants."""
-    return pd.to_datetime(ts_ns, unit="ns").tz_localize(_TAIPEI_TZ).tz_convert("UTC")
+    # as_unit: an empty list would otherwise come back with second resolution.
+    naive = pd.to_datetime(ts_ns, unit="ns").as_unit("ns")
+    return naive.tz_localize(_TAIPEI_TZ).tz_convert("UTC")
 
 
 def _to_iso_date(t: str | datetime) -> str:
