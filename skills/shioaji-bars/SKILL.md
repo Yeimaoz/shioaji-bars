@@ -211,16 +211,15 @@ function:
 | Concept | shioaji-bars (this package) | binance-bars (sibling) |
 |---|---|---|
 | Authentication | `login()` / `logout()` | —（public REST, no API key） |
-| OHLCV bars | `fetch_kbars(api, contract, *, start, end)` (1-min only, UTC days) | `fetch_klines(market, symbol, interval, start, end)` |
+| OHLCV bars | `fetch_kbars(api, contract, *, start, end)` (1-min only, UTC days) | `fetch_klines(market, symbol, *, start, end)` (1-min only, UTC days) |
 | Instrument listing | `list_contracts` | `list_symbols` |
 | Write / cursor | `write_parquet` / `read_last_open_time` | `write_parquet` / `read_last_open_time` |
 | Bar time col | `open_time`（int64 unix-ms, bar start） | `open_time`（int64 unix-ms, bar start） |
 
 Also differs in operational shape: this package is authenticated (`login()`
-required), session-limited (❌ no bulk fetch during a TW session, §D), always
-1-min (resample downstream), and has an `amount` (成交金額) column; the sibling
-is anonymous, unthrottled by session, usually multi-interval, and has no
-`amount` column.
+required), session-limited (❌ no bulk fetch during a TW session, §D), and has
+an `amount` (成交金額) column; the sibling is anonymous, unthrottled by session,
+and has a `close_time` column instead. Both serve one-minute bars only.
 
 The six core bar columns (`open_time`, `open`, `high`, `low`, `close`,
 `volume`) share name, type and meaning across the two packages. Everything
