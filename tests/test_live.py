@@ -39,12 +39,9 @@ def test_login_succeeds(api):
 
 @pytest.mark.live
 def test_list_futures_no_partial_none(api):
-    """SDK 1.5+ cannot iterate; lib must return [] (with warning) or only
-    valid entries — NEVER {code: None} placeholders (v0.1.0 bug)."""
     out = list_contracts(api, kind="futures")
-    assert all(c.get("code") for c in out), (
-        "list_contracts returned None-code placeholder entries — v0.1.0 regression"
-    )
+    assert all(c.get("code") for c in out)
+    assert any(c["code"] == "MXFR1" for c in out)
 
 
 @pytest.mark.live

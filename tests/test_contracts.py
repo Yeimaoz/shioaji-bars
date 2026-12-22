@@ -30,51 +30,30 @@ def test_list_contracts_unknown_kind_raises():
         list_contracts(api, kind="bogus")
 
 
-def test_list_contracts_empty_on_iteration_failure(caplog):
-    """v0.1.1: shioaji 1.5+ raises Pydantic errors mid-iteration → return []
-    with warning rather than emitting {code: None, ...} placeholder entries."""
-    api = MagicMock()
-    # Build a container that:
-    # - is not dict
-    # - has no .items()
-    # - raises on iteration (mimics shioaji 1.5 Pydantic validation error)
-    # - has no .code (so not a leaf)
-    class _BadContainer:
+def test_list_contracts_propagates_an_sdk_error_raised_mid_enumeration():
+    class _FailsPartWay:
         def __iter__(self):
+            yield MagicMock(code="MXFM4", symbol="MTX", delivery_date="2024-04-17")
             raise TypeError("argument 'code': 'int' object is not an instance of 'str'")
-    # Make sure it doesn't accidentally look like a leaf
-    api.Contracts.Futures = _BadContainer()
 
-    with caplog.at_level("WARNING"):
-        out = list_contracts(api, kind="futures")
-    # Either empty, or no None-code entries (defensive contract)
-    assert all(c.get("code") for c in out), f"got None-code entries: {out}"
-    # If empty, a warning should have been emitted
-    if not out:
-        assert any("list_contracts" in r.message for r in caplog.records)
-
-
-def test_list_contracts_skips_partial_iteration_with_per_item_errors(caplog):
-    """Container that raises immediately on iteration → return [] with warning,
-    not silent {code: None} entries (regression for v0.1.0 bug).
-
-    §13 fix: previous version had vacuous all() tautology (all([]) is True) —
-    replaced with explicit assert len(out) == 0 and caplog check so the test
-    actually fails when production code changes.
-    """
     api = MagicMock()
+    api.Contracts.Futures = _FailsPartWay()
 
-    class _BrokenIter:
-        """Mimics shioaji 1.5 ContractGroup: iterating raises Pydantic error."""
-        def __iter__(self):
-            raise TypeError("simulated shioaji 1.5 validation error")
+    with pytest.raises(TypeError, match="not an instance of 'str'"):
+        list_contracts(api, kind="futures")
 
-    api.Contracts.Futures = _BrokenIter()
-    with caplog.at_level("WARNING"):
-        out = list_contracts(api, kind="futures")
-    # Explicit assertion: must be empty, not vacuous all([]) == True
-    assert len(out) == 0, f"expected empty list, got: {out}"
-    # The warning path (list_contracts empty warning) must have fired
-    assert any("list_contracts" in r.message for r in caplog.records), (
-        "expected a warning about empty list_contracts result"
-    )
+
+def test_list_contracts_raises_on_a_node_it_cannot_enumerate():
+    api = MagicMock()
+    api.Contracts.Futures = {"MXF": object()}
+
+    with pytest.raises(TypeError, match="neither a contract nor a container"):
+        list_contracts(api, kind="futures")
+
+
+def test_list_contracts_raises_when_the_category_is_empty():
+    api = MagicMock()
+    api.Contracts.Futures = {"MXF": {}}
+
+    with pytest.raises(RuntimeError, match="found no contracts"):
+        list_contracts(api, kind="futures")

@@ -42,7 +42,7 @@ dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.5.0"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.6.0"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
@@ -152,8 +152,8 @@ python -m shioaji_bars fetch --contract MTX \
     --start 2024-12-01 --end 2024-12-31 --output ./MTX_1min.parquet --mode append
 ```
 
-**list_contracts on shioaji ≥1.5 often returns `[]`** — newer SDK containers
-have no stable bulk enumeration (Pydantic validation can fail mid-iteration).
+**list_contracts raises rather than return a partial list** — an SDK error
+during enumeration propagates, and an empty category raises `RuntimeError`.
 For a known code, look it up directly instead:
 
 ```python
@@ -233,5 +233,5 @@ markets.
 | `ShioajiAuthError` on `login()` | `SHIOAJI_API_KEY` / `SHIOAJI_SECRET` missing — set env vars or `~/.shioaji/.env` (a project-local `.env` is not read). |
 | `ValueError: could not resolve contract: ...` | Bad contract string. Use `MTX`/`TXF`/`TMF`, a `MXFM4`-style code, or a 4-digit stock code. |
 | `ValueError: Cannot resolve front-month ...` | The R1 rolling key wasn't in the SDK group — update shioaji, or pass an explicit delivery code (`MXFM4`). |
-| `list_contracts(...)` returns `[]` | shioaji ≥1.5 enumeration limitation — use `api.Contracts.<Kind>.<Group>.get(code)` for known codes. |
+| `list_contracts(...)` raises | The SDK could not enumerate the category, or it is empty — use `api.Contracts.<Kind>.<Group>.get(code)` for known codes. |
 | Partial / throttled bar data | Almost certainly fetched **during** a TW session — re-run in a safe window (§D). |

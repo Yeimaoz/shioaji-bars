@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+### Changed
+
+- **Breaking:** `list_contracts` no longer returns a partial or empty list
+  when enumeration fails. Anything the SDK raises while a category is walked
+  propagates, a node that is neither a contract nor a container raises
+  `TypeError`, and a category with no contracts raises `RuntimeError`. The
+  CLI `list-contracts` exits non-zero in those cases.
+
+### Removed
+
+- `docs/0.2.2-design-and-plan.md`, a working document of an old release.
+
 ## 0.5.0
 
 The package now does one thing: one-minute bars, plus the contract listing
