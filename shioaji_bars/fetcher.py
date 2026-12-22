@@ -1,9 +1,10 @@
 """Fetch historical kbars, raw ticks and live snapshots via shioaji SDK.
 
 Timestamps: shioaji stamps `ts` with the Taiwan wall-clock time written as if
-it were an epoch (nanoseconds, no timezone). Every `ts` this module returns is
-converted to the real UTC instant. Nothing else in the vendor's values is
-changed. See docs/data-contract.md.
+it were an epoch (nanoseconds, no timezone). Every time this module returns is
+converted to the real UTC instant. Bars additionally move from the vendor's
+closing-minute label to `open_time`, the start of the minute. Nothing else in
+the vendor's values is changed. See docs/data-contract.md.
 """
 
 from __future__ import annotations
@@ -120,6 +121,15 @@ def _vendor_ts_to_utc(ts_ns: list[int]) -> pd.DatetimeIndex:
     return naive.tz_localize(_TAIPEI_TZ).tz_convert("UTC")
 
 
+_BAR_NS = 60 * 1_000_000_000
+
+
+def _vendor_bar_ts_to_open_time_ms(ts_ns: list[int]) -> pd.Series:
+    """shioaji bar `ts` (Taiwan wall clock, END of the minute) -> bar start, UTC ms."""
+    start_ns = pd.Series(ts_ns, dtype="int64") - _TAIPEI_OFFSET_NS - _BAR_NS
+    return start_ns // 1_000_000
+
+
 def _to_iso_date(t: str | datetime) -> str:
     """Convert start/end argument to YYYY-MM-DD string in Taiwan local time (CST, UTC+8).
 
@@ -159,13 +169,18 @@ def fetch_kbars(
         end: YYYY-MM-DD str or datetime (same timezone handling as start)
 
     Returns:
-        DataFrame cols: ts (UTC datetime), open, high, low, close, volume, amount
+        DataFrame cols: open_time (int64 UTC ms), open, high, low, close,
+        volume, amount
 
-        `ts` is the real UTC instant of the END of the one-minute bar (shioaji
-        labels a bar by its closing minute: the first day-session futures bar,
-        covering 08:45-08:46 Taipei, is 00:46 UTC). `start` / `end` select
-        Taiwan calendar dates, so one date returns that date's day session and
-        its evening hours up to 23:59 Taipei.
+        `open_time` is the real UTC instant of the START of the one-minute
+        bar, in milliseconds since the epoch. shioaji labels a bar by its
+        closing minute in Taiwan wall-clock time; the package subtracts the
+        eight-hour offset and one minute. The first day-session futures bar
+        (vendor label 08:46 Taipei) has open_time 00:45 UTC and holds the
+        trades of [00:45, 00:46). The last bar of a session also holds the
+        trades stamped at the closing instant; see docs/data-contract.md.
+        `start` / `end` select Taiwan calendar dates, so one date returns that
+        date's day session and its evening hours up to 23:59 Taipei.
     """
     if interval != "1m":
         logger.warning(
@@ -177,9 +192,10 @@ def fetch_kbars(
     if start is None or end is None:
         raise ValueError("start and end required for fetch_kbars")
     raw = api.kbars(contract=c, start=_to_iso_date(start), end=_to_iso_date(end))
-    # shioaji returns object with attribute lists (ts in ns, Taiwan wall clock)
+    # shioaji returns object with attribute lists (ts in ns, Taiwan wall clock,
+    # labelled with the minute the bar closes in)
     df = pd.DataFrame({
-        "ts": _vendor_ts_to_utc(list(raw.ts)),
+        "open_time": _vendor_bar_ts_to_open_time_ms(list(raw.ts)),
         "open": list(raw.Open),
         "high": list(raw.High),
         "low": list(raw.Low),

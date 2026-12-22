@@ -1,4 +1,7 @@
-"""Parquet read/write -- same modes as binance-bars, but ts column is dedup key."""
+"""Parquet read/write -- same modes as binance-bars.
+
+The APPEND dedup key is `open_time` for bar files and `ts` for everything else.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +18,14 @@ class Mode(str, enum.Enum):
     APPEND = "append"
     OVERWRITE = "overwrite"
     SKIP = "skip"
+
+
+def _time_col(columns: list[str]) -> str:
+    """Bars carry `open_time`; ticks carry `ts`. Anything else cannot be appended."""
+    for col in ("open_time", "ts"):
+        if col in columns:
+            return col
+    raise ValueError(f"no open_time or ts column to append by: {columns}")
 
 
 def write_parquet(df: pd.DataFrame, path: Path, *, mode: Mode = Mode.APPEND) -> None:
@@ -39,9 +50,18 @@ def write_parquet(df: pd.DataFrame, path: Path, *, mode: Mode = Mode.APPEND) -> 
 
     if mode == Mode.APPEND and path.exists():
         existing = pd.read_parquet(path)
+        # A file written by an older version has a different time column with a
+        # different meaning. Merging the two would corrupt it silently.
+        if list(existing.columns) != list(df.columns):
+            raise ValueError(
+                f"cannot append to {path}: its columns {list(existing.columns)} "
+                f"differ from the incoming {list(df.columns)}. A file written by "
+                "an older version must be converted first; see docs/data-contract.md"
+            )
+        key = _time_col(list(df.columns))
         df = pd.concat([existing, df], ignore_index=True)
-        df = df.drop_duplicates(subset=["ts"], keep="last")
-        df = df.sort_values("ts").reset_index(drop=True)
+        df = df.drop_duplicates(subset=[key], keep="last")
+        df = df.sort_values(key).reset_index(drop=True)
 
     # Atomic write: stage to a sibling .tmp file, then rename. If the
     # process is killed mid-write (OOM / SIGKILL / power loss / WSL
@@ -61,3 +81,14 @@ def read_last_ts(path: Path) -> pd.Timestamp | None:
     if df.empty:
         return None
     return df["ts"].max()
+
+
+def read_last_open_time(path: Path) -> int | None:
+    """Largest `open_time` (UTC ms) in a bar file; None if missing or empty."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    df = pd.read_parquet(path, columns=["open_time"])
+    if df.empty:
+        return None
+    return int(df["open_time"].max())
