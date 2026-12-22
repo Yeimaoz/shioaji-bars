@@ -52,6 +52,27 @@ def test_fetch_kbars_ts_column_is_utc():
     assert str(df["ts"].dt.tz) in ("UTC", "utc"), f"expected UTC tz, got {df['ts'].dt.tz}"
 
 
+def test_fetch_kbars_ts_is_the_real_utc_instant():
+    """shioaji writes Taiwan wall clock as epoch ns; ts must come out 8 hours earlier."""
+    api = MagicMock()
+    raw = _mock_kbars_response()
+    # 2026-12-21 08:46:00 written as if it were an epoch: the first day-session bar.
+    raw.ts = [int(pd.Timestamp("2026-12-21 08:46:00").value),
+              int(pd.Timestamp("2026-12-21 08:47:00").value)]
+    api.kbars.return_value = raw
+    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
+
+    df = fetch_kbars(api, contract="MTX", start="2026-12-21", end="2026-12-21")
+
+    assert list(df["ts"]) == [pd.Timestamp("2026-12-21 00:46:00", tz="UTC"),
+                              pd.Timestamp("2026-12-21 00:47:00", tz="UTC")]
+    assert df["ts"].dt.tz_convert("Asia/Taipei").dt.strftime("%H:%M").tolist() == ["08:46", "08:47"]
+    # every other value is the vendor's, untouched
+    assert df["open"].tolist() == raw.Open
+    assert df["volume"].tolist() == raw.Volume
+    assert df["amount"].tolist() == raw.Amount
+
+
 def test_fetch_kbars_uses_explicit_contract_code():
     """Passing 'MXFM4' (specific delivery code) should look up that exact contract."""
     api = MagicMock()
@@ -181,3 +202,14 @@ def test_fetch_snapshots_returns_list_of_dicts():
     assert isinstance(out, list)
     assert len(out) == 2
     assert {s["code"] for s in out} == {"MXFR1", "TXFR1"}
+    # vendor ts is Taiwan wall clock as epoch ns -> real UTC is 8 hours earlier
+    assert out[0]["ts"] == 1704067260_000_000_000 - 8 * 3600 * 1_000_000_000
+
+
+def test_fetch_snapshots_keeps_a_missing_ts_as_none():
+    api = MagicMock()
+    api.snapshots.return_value = [MagicMock(code="MXFR1", close=1.0, volume=1, ts=None)]
+    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
+
+    out = fetch_snapshots(api, contracts=["MTX"])
+    assert out[0]["ts"] is None

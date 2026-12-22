@@ -10,10 +10,22 @@ Historical OHLCV bar + raw tick fetcher for shioaji (永豐金證券) SDK. CLI +
 > fetch_snapshots / list_contracts, output schemas, and the public-crypto
 > contrast.
 
+> **Data contract:** [`docs/data-contract.md`](docs/data-contract.md) states
+> what shioaji returns, what this package changes, and what the output
+> guarantees. In short: prices, volumes and rows are the vendor's, untouched;
+> the only value the package changes is `ts`, which it converts from Taiwan
+> wall-clock time to the real UTC instant.
+
+> **Breaking change in 0.3.0:** `ts` is now the real UTC instant. Earlier
+> versions labelled the vendor's Taiwan wall-clock value as UTC without
+> converting it, so `ts` was eight hours late. Do not append 0.3.0 output to a
+> file written by 0.2.x; see
+> [Upgrading from 0.2.x](docs/data-contract.md#upgrading-from-02x).
+
 ## Install
 
 ```bash
-pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.2
+pip install git+https://github.com/Yeimaoz/shioaji-bars.git@v0.3.0
 ```
 
 ## Credentials
@@ -139,11 +151,15 @@ releases and the typed views of shioaji 1.7 and later.
 
 ## DataFrame schemas
 
+The full contract, including what the vendor returns and what this package
+changes, is in [`docs/data-contract.md`](docs/data-contract.md). Every `ts`
+below is the real UTC instant; the vendor serves Taiwan wall-clock time.
+
 ### fetch_kbars
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime (UTC) | bar start |
+| `ts` | datetime (UTC) | **end** of the one-minute bar (the vendor's label), real UTC instant |
 | `open` / `high` / `low` / `close` | float | OHLC |
 | `volume` | int | 口數（contracts / 張）|
 | `amount` | float | 成交金額 (volume × avg_price, in TWD) |
@@ -154,7 +170,7 @@ shioaji `api.kbars` always returns 1-min bars regardless of `interval` arg. Resa
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime (UTC) | trade timestamp, tz-aware; **not unique** (same-ts trades preserved) |
+| `ts` | datetime (UTC) | trade timestamp, real UTC instant; **not unique** (same-ts trades preserved) |
 | `price` | float | trade print price (shioaji's native field name is `close`) |
 | `volume` | int | trade size |
 | `bid_price` / `ask_price` | float | best bid / ask at print time |
@@ -175,7 +191,7 @@ dedup. Empty day → typed zero-row frame.
 [{"code": "MXFR1", "close": 18000.0, "volume": 12345, "ts": 1704067260_000_000_000}, ...]
 ```
 
-`ts` here is nanosecond-precision int (shioaji native). Convert via `pd.to_datetime(ts, unit="ns", utc=True)` if needed.
+`ts` here is a nanosecond-precision int, real UTC (the vendor value minus eight hours). Convert via `pd.to_datetime(ts, unit="ns", utc=True)` if needed.
 
 ## Schema diff vs `binance-bars`
 

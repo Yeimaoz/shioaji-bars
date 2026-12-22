@@ -46,7 +46,7 @@ CLI + Python lib, dual API.
 ## B. Install
 
 ```bash
-pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.2.2"
+pip install "shioaji-bars @ git+https://github.com/Yeimaoz/shioaji-bars.git@v0.3.0"
 ```
 
 Runtime deps: `shioaji` (vendor SDK, from PyPI), `pandas`, `pyarrow`,
@@ -254,11 +254,18 @@ disk).
 
 ## F. Output schemas
 
+Every `ts` is the **real UTC instant**. shioaji itself serves Taiwan
+wall-clock time written as an epoch; the package converts it (from 0.3.0;
+earlier versions did not, and were eight hours late). Prices, volumes and
+rows are the vendor's, untouched. Full contract: `docs/data-contract.md`.
+For Taiwan time use `df["ts"].dt.tz_convert("Asia/Taipei")`. Never append
+0.3.0 output to a file written by 0.2.x.
+
 ### `fetch_kbars` → DataFrame
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime64[ns, UTC] | bar start, tz-aware; `Mode.APPEND` dedup key |
+| `ts` | datetime64[ns, UTC] | **end** of the one-minute bar (vendor's label; first futures day bar is 00:46 UTC = 08:46 Taipei), real UTC; `Mode.APPEND` dedup key |
 | `open` / `high` / `low` / `close` | float64 | OHLC |
 | `volume` | int64 | 口數 (contracts / 張) |
 | `amount` | float64 | 成交金額 (≈ volume × avg price, TWD) |
@@ -267,7 +274,7 @@ disk).
 
 | Column | dtype | Notes |
 |---|---|---|
-| `ts` | datetime64[ns, UTC] | trade timestamp, tz-aware; **not** unique (same-ts trades preserved) |
+| `ts` | datetime64[ns, UTC] | trade timestamp, real UTC; **not** unique (same-ts trades preserved) |
 | `price` | float64 | trade print price (shioaji native field name is `close`) |
 | `volume` | int64 | trade size |
 | `bid_price` | float64 | best bid at print time |
@@ -284,7 +291,7 @@ An empty day returns a typed zero-row frame (correct dtypes), not a raise.
 [{"code": "MXFR1", "close": 18000.0, "volume": 12345, "ts": 1704067260_000_000_000}, ...]
 ```
 
-`ts` is a nanosecond-epoch int (or `None`). Convert with
+`ts` is a nanosecond-epoch int, real UTC (or `None`). Convert with
 `pd.to_datetime(ts, unit="ns", utc=True)` if needed.
 
 ## G. Sibling package cross-reference (vs binance-bars)
