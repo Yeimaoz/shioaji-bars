@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 
-from shioaji_bars.fetcher import fetch_kbars, fetch_snapshots
+from shioaji_bars.fetcher import fetch_kbars
 
 
 def _mock_kbars_response():
@@ -194,33 +194,6 @@ def test_fetch_kbars_rejects_start_after_end():
     with pytest.raises(ValueError, match="after end"):
         fetch_kbars(api, contract="MTX", start="2026-12-22", end="2026-12-21")
     api.kbars.assert_not_called()
-
-
-def test_fetch_snapshots_returns_list_of_dicts():
-    api = MagicMock()
-    snap1 = MagicMock(code="MXFR1", close=18000.0, volume=12345,
-                       ts=1704067260_000_000_000)
-    snap2 = MagicMock(code="TXFR1", close=18500.0, volume=23456,
-                       ts=1704067260_000_000_000)
-    api.snapshots.return_value = [snap1, snap2]
-    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
-    api.Contracts.Futures.TXF = {"TXFR1": MagicMock(code="TXFR1")}
-
-    out = fetch_snapshots(api, contracts=["MTX", "TXF"])
-    assert isinstance(out, list)
-    assert len(out) == 2
-    assert {s["code"] for s in out} == {"MXFR1", "TXFR1"}
-    # vendor ts is Taiwan wall clock as epoch ns -> real UTC is 8 hours earlier
-    assert out[0]["ts"] == 1704067260_000_000_000 - 8 * 3600 * 1_000_000_000
-
-
-def test_fetch_snapshots_keeps_a_missing_ts_as_none():
-    api = MagicMock()
-    api.snapshots.return_value = [MagicMock(code="MXFR1", close=1.0, volume=1, ts=None)]
-    api.Contracts.Futures.MXF = {"MXFR1": MagicMock(code="MXFR1")}
-
-    out = fetch_snapshots(api, contracts=["MTX"])
-    assert out[0]["ts"] is None
 
 
 def test_fetch_kbars_with_no_bars_keeps_the_open_time_dtype():

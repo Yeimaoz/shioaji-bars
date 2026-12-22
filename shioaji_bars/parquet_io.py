@@ -1,7 +1,6 @@
 """Parquet read/write.
 
-APPEND is for bar files only: it merges on `open_time`. Ticks and snapshots
-have no unique key, so they are written whole with OVERWRITE.
+APPEND merges on `open_time`, the bar key.
 """
 
 from __future__ import annotations

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from shioaji_bars import (
-    fetch_kbars, fetch_snapshots, list_contracts, login, logout,
+    fetch_kbars, list_contracts, login, logout,
 )
 
 
@@ -80,10 +80,3 @@ def test_fetch_kbar_2330_recent(api):
                      start=start.strftime("%Y-%m-%d"),
                      end=end.strftime("%Y-%m-%d"))
     assert len(df) > 0
-
-
-@pytest.mark.live
-def test_snapshots_mtx(api):
-    out = fetch_snapshots(api, contracts=["MTX"])
-    assert len(out) == 1
-    assert out[0]["code"] is not None

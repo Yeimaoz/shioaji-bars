@@ -1,9 +1,9 @@
-"""Fetch historical kbars, raw ticks and live snapshots via shioaji SDK.
+"""Fetch historical one-minute kbars via shioaji SDK.
 
 Timestamps: shioaji stamps `ts` with the Taiwan wall-clock time written as if
-it were an epoch (nanoseconds, no timezone). Every time this module returns is
-converted to the real UTC instant. Bars additionally move from the vendor's
-closing-minute label to `open_time`, the start of the minute. Nothing else in
+it were an epoch (nanoseconds, no timezone) and labels a bar by the minute it
+closes in. This module returns `open_time`: the real UTC instant of the start
+of the minute. Nothing else in
 the vendor's values is changed. See docs/data-contract.md.
 """
 
@@ -15,11 +15,6 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    from backports.zoneinfo import ZoneInfo  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +30,6 @@ FUT_SHORTCODE_MAP = {
     "TXF": "TXF",   # 大台
     "TMF": "TMF",   # 微台
 }
-
-_TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
 _MISSING = object()
 
@@ -112,13 +105,6 @@ def _resolve_contract(api: Any, contract: str) -> Any:
 # Asia/Taipei has been a fixed UTC+8 with no daylight saving since 1980, so the
 # conversion below is exact and reversible for every date shioaji serves.
 _TAIPEI_OFFSET_NS = 8 * 3600 * 1_000_000_000
-
-
-def _vendor_ts_to_utc(ts_ns: list[int]) -> pd.DatetimeIndex:
-    """shioaji `ts` (Taiwan wall clock written as epoch ns) -> real UTC instants."""
-    # as_unit: an empty list would otherwise come back with second resolution.
-    naive = pd.to_datetime(ts_ns, unit="ns").as_unit("ns")
-    return naive.tz_localize(_TAIPEI_TZ).tz_convert("UTC")
 
 
 _BAR_NS = 60 * 1_000_000_000
@@ -202,105 +188,3 @@ def fetch_kbars(
     lo = calendar.timegm(first.timetuple()) * 1000
     hi = calendar.timegm(last.timetuple()) * 1000 + _DAY_MS
     return df[(df["open_time"] >= lo) & (df["open_time"] < hi)].reset_index(drop=True)
-
-
-# Canonical fetch_ticks output schema. shioaji's Ticks object exposes 8 parallel
-# lists: ts / close / volume / bid_price / bid_volume / ask_price / ask_volume /
-# tick_type (see shioaji _core.pyi `class Ticks`). We rename `close` -> `price`
-# (it is the trade print price, not a bar close) and keep all 8 fields — the
-# bid/ask price columns are core to TW microstructure work.
-_TICKS_COLUMNS = [
-    "ts",
-    "price",
-    "volume",
-    "bid_price",
-    "ask_price",
-    "bid_volume",
-    "ask_volume",
-    "tick_type",
-]
-
-
-def _empty_ticks_frame() -> pd.DataFrame:
-    """A zero-row DataFrame with the canonical fetch_ticks dtypes."""
-    return pd.DataFrame({
-        "ts": pd.Series([], dtype="datetime64[ns, UTC]"),
-        "price": pd.Series([], dtype="float64"),
-        "volume": pd.Series([], dtype="int64"),
-        "bid_price": pd.Series([], dtype="float64"),
-        "ask_price": pd.Series([], dtype="float64"),
-        "bid_volume": pd.Series([], dtype="int64"),
-        "ask_volume": pd.Series([], dtype="int64"),
-        "tick_type": pd.Series([], dtype="int8"),
-    })
-
-
-def fetch_ticks(api: Any, contract: str, date: str) -> pd.DataFrame:
-    """Fetch a single trading day of raw tick-by-tick trades from shioaji.
-
-    Stores native ticks verbatim — NO aggregation. (An aggTrades-style merge
-    would be lossy and the exchange-side aggregate id cannot be reconstructed
-    client-side; TW tick volumes do not require it.) Downstream consumers that
-    want bar-level features aggregate themselves.
-
-    Args:
-        api: logged-in shioaji.Shioaji() instance.
-        contract: "MTX"/"TXF"/"TMF" shortcode, "MXFM4"-style explicit delivery
-            code, or 4-digit stock code (resolved via the same `_resolve_contract`
-            path as `fetch_kbars`).
-        date: single trading day, "YYYY-MM-DD" (Taiwan local date). One day per
-            call — loop + resume for multi-day backfills.
-
-    Returns:
-        DataFrame with 8 columns (canonical order):
-            ts          datetime64[ns, UTC]  trade timestamp, real UTC instant
-            price       float64              trade print price (shioaji `close`)
-            volume      int64                trade size
-            bid_price   float64              best bid at print time
-            ask_price   float64              best ask at print time
-            bid_volume  int64                best-bid size
-            ask_volume  int64                best-ask size
-            tick_type   int8                 broker-side direction code
-                                             (1=外盤/buy, 2=內盤/sell, 0=undetermined)
-
-        Multiple trades may share the same `ts` — all rows are preserved
-        (no row dedup). An empty day returns a typed zero-row frame, not a raise.
-    """
-    c = _resolve_contract(api, contract)
-    raw = api.ticks(contract=c, date=date)
-
-    ts = list(raw.ts)
-    if not ts:
-        return _empty_ticks_frame()
-
-    df = pd.DataFrame({
-        "ts": _vendor_ts_to_utc(ts),
-        "price": pd.Series(list(raw.close), dtype="float64"),
-        "volume": pd.Series(list(raw.volume), dtype="int64"),
-        "bid_price": pd.Series(list(raw.bid_price), dtype="float64"),
-        "ask_price": pd.Series(list(raw.ask_price), dtype="float64"),
-        "bid_volume": pd.Series(list(raw.bid_volume), dtype="int64"),
-        "ask_volume": pd.Series(list(raw.ask_volume), dtype="int64"),
-        "tick_type": pd.Series(list(raw.tick_type), dtype="int8"),
-    })
-    return df[_TICKS_COLUMNS]
-
-
-def fetch_snapshots(api: Any, contracts: list[str]) -> list[dict]:
-    """Fetch current snapshot quotes for multiple contracts.
-
-    `ts` is an int of nanoseconds since the epoch, real UTC (the vendor value
-    minus eight hours), or None when shioaji gave no timestamp.
-    """
-    resolved = [_resolve_contract(api, c) for c in contracts]
-    snaps = api.snapshots(resolved)
-    out = []
-    for s in snaps:
-        vendor_ts = getattr(s, "ts", None)
-        out.append({
-            "code": getattr(s, "code", None),
-            "close": getattr(s, "close", None),
-            "volume": getattr(s, "volume", None),
-            "ts": None if vendor_ts is None else int(vendor_ts) - _TAIPEI_OFFSET_NS,
-        })
-    return out
